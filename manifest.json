@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Local Vault",
+  "version": "1.0",
+  "description": "Minimal offline password saver and autofiller.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ]
+}
+
