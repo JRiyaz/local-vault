@@ -17,6 +17,10 @@
   let lastObservedUsername = '';
   let activeFrameRouteId = null;
   let activeTopPickerRequestId = null;
+  let uiMountRoot = null;
+  let uiMountMode = 'viewport';
+  let modifiedPositionRoot = null;
+  let originalRootPosition = null;
 
   function isVisible(element) {
     if (!element || !element.getClientRects().length) return false;
@@ -41,97 +45,208 @@
     return false;
   }
 
-  function ensureUi() {
-    if (host?.isConnected) return;
-    host = document.createElement('div');
-    host.id = HOST_ID;
-    host.setAttribute('aria-label', 'Local Vault password picker');
-    host.style.setProperty('all', 'initial', 'important');
-    shadow = host.attachShadow({ mode: 'closed' });
-    styles = document.createElement('style');
-    styles.textContent = `
-      :host { all: initial !important; pointer-events: none !important; }
-      .lv-panel { position:fixed; z-index:2147483647; margin:0; inset:auto; pointer-events:auto; width:min(340px,calc(100vw - 24px)); max-height:min(460px,calc(100vh - 24px)); overflow:auto; box-sizing:border-box; border:1px solid #d8e0ec; border-radius:14px; background:#fff; color:#14233a; box-shadow:0 18px 50px rgba(10,25,50,.24); font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; padding:12px; }
-      .lv-head { display:flex; align-items:center; gap:9px; margin-bottom:10px; }
-      .lv-logo { width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:#10233f;color:#fff;font-size:15px;font-weight:700;flex-shrink:0; }
-      .lv-brand { font-size:14px;font-weight:750;color:#13233b; }
-      .lv-sub { font-size:11px;color:#64748b; overflow-wrap:anywhere; }
-      .lv-close { margin-left:auto; border:0;background:transparent;color:#64748b;font-size:19px;cursor:pointer;padding:2px 5px;border-radius:6px; }
-      .lv-list { display:grid;gap:7px; }
-      .lv-entry, .lv-action { appearance:none;width:100%;text-align:left;box-sizing:border-box;border:1px solid #e0e7f0;border-radius:10px;background:#fff;padding:9px 10px;cursor:pointer;color:#172842;font:inherit; }
-      .lv-entry:hover,.lv-action:hover { background:#f2f6ff;border-color:#9db9fb; }
-      .lv-title { font-weight:700;font-size:12px;overflow-wrap:anywhere; }
-      .lv-user { color:#65748b;font-size:11px;overflow-wrap:anywhere;margin-top:2px; }
-      .lv-action { background:#175df5;color:#fff;text-align:center;font-weight:700;border-color:#175df5;margin-top:8px; }
-      .lv-action:hover { background:#0e4cd1;color:#fff; }
-      .lv-action.secondary { background:#fff;color:#175df5;border-color:#b7c8e8; }
-      .lv-action.secondary:hover { background:#f2f6ff; }
-      .lv-note { color:#5f6f86;font-size:12px;padding:7px 1px;overflow-wrap:anywhere; }
-      .lv-lock { color:#8f321e;background:#fff5f2;border:1px solid #f4d5ce;border-radius:9px;padding:9px;font-size:12px; }
-      .lv-foot { margin-top:9px;color:#718096;font-size:10px; }
-      @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
-    `;
-    panel = document.createElement('div');
-    panel.className = 'lv-panel';
-    // Promote the picker to the browser's top layer. This lets it appear above
-    // website-owned modal dialogs (e.g. a sign-in modal) instead of being trapped
-    // underneath them by ordinary z-index stacking.
-    const supportsPopover = typeof panel.showPopover === 'function';
-    if (supportsPopover) panel.setAttribute('popover', 'manual');
-    else panel.style.display = 'none';
-    shadow.append(styles, panel);
-    (document.documentElement || document.body).append(host);
+  function nodeLooksLikeDialog(node) {
+    if (!(node instanceof Element)) return false;
+    if (node.matches('dialog[open], [role="dialog"], [aria-modal="true"], [data-radix-dialog-content], [data-testid*="dialog" i]')) return true;
+    const name = `${node.id || ''} ${typeof node.className === 'string' ? node.className : ''}`.toLowerCase();
+    const hasModalName = /(^|[\s_-])(modal|dialog|login-modal|auth-modal|login-dialog|auth-dialog)([\s_-]|$)/.test(name);
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    if (!isVisible(node) || rect.width < 240 || rect.height < 120) return false;
+    // Semantic/class-name detection is preferred. This fallback also supports custom
+    // dialogs that use only a positioned, elevated stacking context and no ARIA role.
+    const elevatedLayer = ['fixed', 'absolute', 'sticky'].includes(style.position) && style.zIndex !== 'auto';
+    return hasModalName || elevatedLayer;
+  }
+
+  function findModalRootForField(field) {
+    if (!field) return null;
+    let node = field.parentElement;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (nodeLooksLikeDialog(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function findVisibleModalRoot() {
+    const selectors = 'dialog[open], [role="dialog"], [aria-modal="true"], [data-radix-dialog-content], [data-testid*="dialog" i]';
+    const candidates = [...document.querySelectorAll(selectors)].filter((node) => {
+      if (!isVisible(node)) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width >= 240 && rect.height >= 120;
+    });
+    if (candidates.length) {
+      candidates.sort((a, b) => {
+        const za = Number.parseInt(getComputedStyle(a).zIndex, 10) || 0;
+        const zb = Number.parseInt(getComputedStyle(b).zIndex, 10) || 0;
+        if (za !== zb) return zb - za;
+        return (a.getBoundingClientRect().width * a.getBoundingClientRect().height) -
+          (b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+      });
+      return candidates[0];
+    }
+    // Fallback for custom modal implementations without ARIA semantics.
+    const fallback = [...document.querySelectorAll('div, section, main, aside')].filter((node) => {
+      if (!nodeLooksLikeDialog(node)) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width >= 240 && rect.height >= 120;
+    });
+    fallback.sort((a, b) => {
+      const za = Number.parseInt(getComputedStyle(a).zIndex, 10) || 0;
+      const zb = Number.parseInt(getComputedStyle(b).zIndex, 10) || 0;
+      if (za !== zb) return zb - za;
+      return (a.getBoundingClientRect().width * a.getBoundingClientRect().height) -
+        (b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+    });
+    return fallback[0] || null;
+  }
+
+  function restoreModifiedRootPosition() {
+    if (!modifiedPositionRoot || !originalRootPosition) return;
+    // Restore only if our temporary value is still present; don't overwrite a site's later change.
+    if (modifiedPositionRoot.style.getPropertyValue('position') === 'relative' &&
+        modifiedPositionRoot.style.getPropertyPriority('position') === 'important') {
+      if (originalRootPosition.value) {
+        modifiedPositionRoot.style.setProperty('position', originalRootPosition.value, originalRootPosition.priority);
+      } else {
+        modifiedPositionRoot.style.removeProperty('position');
+      }
+    }
+    modifiedPositionRoot = null;
+    originalRootPosition = null;
+  }
+
+  function configureHostPosition(root, mode) {
+    host.style.setProperty('position', mode === 'container' ? 'absolute' : 'fixed', 'important');
+    host.style.setProperty('left', '0', 'important');
+    host.style.setProperty('top', '0', 'important');
+    host.style.setProperty('right', 'auto', 'important');
+    host.style.setProperty('bottom', 'auto', 'important');
+    host.style.setProperty('width', '0', 'important');
+    host.style.setProperty('height', '0', 'important');
+    host.style.setProperty('overflow', 'visible', 'important');
+    host.style.setProperty('z-index', '2147483647', 'important');
+    // A site's modal may set pointer-events:none on body. The zero-sized host itself
+    // cannot block the page, while its explicit auto value keeps the picker clickable.
+    host.style.setProperty('pointer-events', 'auto', 'important');
+    if (mode === 'container' && getComputedStyle(root).position === 'static') {
+      originalRootPosition = {
+        value: root.style.getPropertyValue('position'),
+        priority: root.style.getPropertyPriority('position')
+      };
+      root.style.setProperty('position', 'relative', 'important');
+      modifiedPositionRoot = root;
+    }
+  }
+
+  function ensureUi(field = null, preferModal = false) {
+    const modalRoot = findModalRootForField(field) || (preferModal || !field ? findVisibleModalRoot() : null);
+    const nextRoot = modalRoot || document.documentElement || document.body;
+    const nextMode = modalRoot ? 'container' : 'viewport';
+    if (host?.isConnected && uiMountRoot === nextRoot && uiMountMode === nextMode) return;
+
+    if (host?.isConnected) host.remove();
+    restoreModifiedRootPosition();
+    if (!host) {
+      host = document.createElement('div');
+      host.id = HOST_ID;
+      // The closed shadow root keeps page CSS and scripts away from the picker UI.
+      host.setAttribute('aria-label', 'Local Vault password picker');
+      host.style.setProperty('all', 'initial', 'important');
+      shadow = host.attachShadow({ mode: 'closed' });
+      styles = document.createElement('style');
+      styles.textContent = `
+        :host { pointer-events: auto !important; }
+        .lv-panel { position:absolute; z-index:2147483647; margin:0; inset:auto; pointer-events:auto; width:min(340px,calc(100vw - 24px)); max-height:min(460px,calc(100vh - 24px)); overflow:auto; box-sizing:border-box; border:1px solid #d8e0ec; border-radius:14px; background:#fff; color:#14233a; box-shadow:0 18px 50px rgba(10,25,50,.24); font:13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; padding:12px; }
+        .lv-head { display:flex; align-items:center; gap:9px; margin-bottom:10px; }
+        .lv-logo { width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:#10233f;color:#fff;font-size:15px;font-weight:700;flex-shrink:0; }
+        .lv-brand { font-size:14px;font-weight:750;color:#13233b; }
+        .lv-sub { font-size:11px;color:#64748b; overflow-wrap:anywhere; }
+        .lv-close { margin-left:auto; border:0;background:transparent;color:#64748b;font-size:19px;cursor:pointer;padding:2px 5px;border-radius:6px; }
+        .lv-list { display:grid;gap:7px; }
+        .lv-entry, .lv-action { appearance:none;width:100%;text-align:left;box-sizing:border-box;border:1px solid #e0e7f0;border-radius:10px;background:#fff;padding:9px 10px;cursor:pointer;color:#172842;font:inherit; }
+        .lv-entry:hover,.lv-action:hover { background:#f2f6ff;border-color:#9db9fb; }
+        .lv-title { font-weight:700;font-size:12px;overflow-wrap:anywhere; }
+        .lv-user { color:#65748b;font-size:11px;overflow-wrap:anywhere;margin-top:2px; }
+        .lv-action { background:#175df5;color:#fff;text-align:center;font-weight:700;border-color:#175df5;margin-top:8px; }
+        .lv-action:hover { background:#0e4cd1;color:#fff; }
+        .lv-action.secondary { background:#fff;color:#175df5;border-color:#b7c8e8; }
+        .lv-action.secondary:hover { background:#f2f6ff; }
+        .lv-note { color:#5f6f86;font-size:12px;padding:7px 1px;overflow-wrap:anywhere; }
+        .lv-lock { color:#8f321e;background:#fff5f2;border:1px solid #f4d5ce;border-radius:9px;padding:9px;font-size:12px; }
+        .lv-foot { margin-top:9px;color:#718096;font-size:10px; }
+        @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
+      `;
+      panel = document.createElement('div');
+      panel.className = 'lv-panel';
+      shadow.append(styles, panel);
+    }
+    configureHostPosition(nextRoot, nextMode);
+    nextRoot.append(host);
+    uiMountRoot = nextRoot;
+    uiMountMode = nextMode;
   }
 
   function clearPanel() {
     activeTopPickerRequestId = null;
-    if (panel) panel.replaceChildren();
-    if (panel && typeof panel.hidePopover === 'function') {
-      try { if (panel.matches(':popover-open')) panel.hidePopover(); } catch { /* Older browser fallback. */ }
-      panel.style.removeProperty('display');
-    } else if (panel) {
+    if (panel) {
+      panel.replaceChildren();
       panel.style.display = 'none';
     }
     activeField = null;
+    if (host?.isConnected) host.remove();
+    restoreModifiedRootPosition();
+    uiMountRoot = null;
+    uiMountMode = 'viewport';
   }
 
-  function placePanel(field) {
-    if (!panel || (field && (!field.isConnected || !isVisible(field)))) return;
-    const width = Math.min(340, Math.max(220, window.innerWidth - 24));
-    let left = Math.max(12, Math.round((window.innerWidth - width) / 2));
-    let top = 16;
-    const hasPopover = typeof panel.showPopover === 'function';
+  function placePanel(field, _unusedPromote = true) {
+    if (field && (!field.isConnected || !isVisible(field))) return;
+    ensureUi(field || activeField, !field);
+    panel.style.display = 'block';
 
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const container = uiMountMode === 'container' ? uiMountRoot : null;
+    const containerRect = container?.getBoundingClientRect();
+    const containerWidth = container ? Math.max(200, container.clientWidth || containerRect.width) : viewportWidth;
+    const containerHeight = container ? Math.max(160, container.clientHeight || containerRect.height) : viewportHeight;
+    const width = Math.min(340, Math.max(200, containerWidth - 16), viewportWidth - 24);
+    panel.style.width = `${width}px`;
+    panel.style.maxHeight = `${Math.max(150, Math.min(460, containerHeight - 20, viewportHeight - 24))}px`;
+
+    let left = (containerWidth - width) / 2;
+    let top = (containerHeight - 120) / 2;
     if (field) {
       const rect = field.getBoundingClientRect();
-      left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
-      top = Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - 60));
-    }
-
-    panel.style.width = `${width}px`;
-    panel.style.left = `${left}px`;
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-    panel.style.top = `${top}px`;
-    if (!hasPopover) panel.style.display = 'block';
-    else {
-      try {
-        if (!panel.matches(':popover-open')) panel.showPopover();
-      } catch {
-        // Keep a usable fallback if a Chromium build exposes but fails the Popover API.
-        panel.style.display = 'block';
+      if (container) {
+        left = rect.left - containerRect.left + container.scrollLeft - container.clientLeft;
+        top = rect.bottom - containerRect.top + container.scrollTop - container.clientTop + 8;
+      } else {
+        left = rect.left;
+        top = rect.bottom + 8;
       }
     }
+
+    // Set provisional coordinates before measuring the rendered menu.
+    panel.style.left = `${Math.max(8, Math.min(left, containerWidth - width - 8))}px`;
+    panel.style.top = `${Math.max(8, top)}px`;
+    panel.style.right = 'auto';
+    panel.style.bottom = 'auto';
 
     const height = panel.getBoundingClientRect().height;
     if (field) {
       const rect = field.getBoundingClientRect();
-      const below = rect.bottom + 8;
-      top = below + height <= window.innerHeight - 12 ? below : Math.max(12, rect.top - height - 8);
+      const fieldTop = container ? rect.top - containerRect.top + container.scrollTop - container.clientTop : rect.top;
+      const fieldBottom = container ? rect.bottom - containerRect.top + container.scrollTop - container.clientTop : rect.bottom;
+      const below = fieldBottom + 8;
+      const above = fieldTop - height - 8;
+      top = below + height <= containerHeight - 8 ? below : Math.max(8, above);
     } else {
-      top = Math.max(12, Math.round((window.innerHeight - height) / 2));
+      top = Math.max(8, (containerHeight - height) / 2);
     }
-    panel.style.top = `${Math.max(12, Math.min(top, window.innerHeight - height - 12))}px`;
+    panel.style.top = `${Math.max(8, Math.min(top, containerHeight - height - 8))}px`;
   }
 
   function makeElement(tag, className, text) {
@@ -285,7 +400,7 @@
   async function inspectField(field) {
     if (!isPotentialLoginField(field)) return;
     activeField = field;
-    ensureUi();
+    ensureUi(field);
     const thisRequest = ++requestSequence;
     const candidate = readCandidate(field);
     panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'Checking Local Vault…'));
@@ -396,7 +511,7 @@
     const site = String(message.site).toLowerCase();
     activeTopPickerRequestId = requestId;
     activeField = null;
-    ensureUi();
+    ensureUi(null, true);
     panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-note', 'Checking Local Vault…'));
     placePanel(null);
 
@@ -528,7 +643,7 @@
     const capture = message.capture;
     activeTopPickerRequestId = requestId;
     activeField = null;
-    ensureUi();
+    ensureUi(null, true);
     panel.replaceChildren(makeHeader('Save this login?'));
     panel.append(makeElement('div', 'lv-note', `Save the login you just submitted${capture.username ? ` for ${capture.username}` : ''} on ${capture.site}?`));
     const save = makeElement('button', 'lv-action', 'Review and save login');
@@ -560,7 +675,7 @@
   function showPendingCapturePrompt(capture, field = null) {
     if (!capture || capture.site !== SITE || Number(capture.expiresAt) <= Date.now()) return;
     activeField = field;
-    ensureUi();
+    ensureUi(field, !field);
     panel.replaceChildren(makeHeader('Save this login?'));
     panel.append(makeElement('div', 'lv-note', `Save the login you just submitted${capture.username ? ` for ${capture.username}` : ''}?`));
     const save = makeElement('button', 'lv-action', 'Review and save login');
@@ -646,8 +761,8 @@
     if (host?.isConnected && !host.contains(event.target)) clearPanel();
   }, true);
 
-  window.addEventListener('resize', () => { if (activeField) placePanel(activeField); }, { passive: true });
-  window.addEventListener('scroll', () => { if (activeField) placePanel(activeField); }, { passive: true, capture: true });
+  window.addEventListener('resize', () => { if (activeField) placePanel(activeField, false); }, { passive: true });
+  window.addEventListener('scroll', () => { if (activeField) placePanel(activeField, false); }, { passive: true, capture: true });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === 'localVault:topFramePicker' && IS_TOP_FRAME) {
       showTopFramePicker(message).catch(() => clearPanel());
@@ -689,7 +804,6 @@
     return false;
   });
 
-  ensureUi();
   const initial = document.activeElement;
   if (initial instanceof HTMLInputElement && isPotentialLoginField(initial)) requestTopFramePicker(initial);
   showPendingForThisPage();

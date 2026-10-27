@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.0
+
+- Replaced the fragile Popover API stacking strategy with dialog-aware mounting. The in-page picker now mounts inside the closest visible dialog/modal containing the login field, so it participates in the same stacking context as the form instead of appearing behind it.
+- When a login field is inside an iframe and the picker is rendered in the top document, the picker finds the top document's visible dialog and mounts there; otherwise it falls back to a viewport-level inline overlay.
+- Positions the picker relative to the field or dialog, clamps it to the available dialog/viewport area, and explicitly enables pointer events so website modal styles such as `body { pointer-events: none; }` are less likely to make the picker unclickable. The dialog positioning adjustment is restored when the picker closes.
+- Adds regression checks for dialog-aware mounting and removes string tests that only verified Popover API calls rather than the visibility strategy.
+
 ## 2.4.0
 
 - Fixed picker layering for embedded/cross-origin login frames: the main/top-level document renders the UI in its own Popover API top layer, avoiding the iframe stacking boundary.

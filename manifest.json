@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Local Vault",
-  "version": "2.4.0",
-  "description": "Offline encrypted password manager with top-frame in-page autofill, iframe login routing, save prompts, multi-step login support, and opt-in HTTP Basic Auth.",
+  "version": "2.5.0",
+  "description": "Offline encrypted password manager with top-frame dialog-aware in-page autofill, iframe login routing, save prompts, multi-step login support, and opt-in HTTP Basic Auth.",
   "minimum_chrome_version": "114",
   "permissions": [
     "activeTab",

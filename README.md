@@ -1,4 +1,4 @@
-# Local Vault 2.4.0
+# Local Vault 2.5.0
 
 Local Vault is an offline-first Chromium browser extension for password storage and autofill. It stores an encrypted vault in the browser profile, keeps separate records for multiple accounts at the same hostname/IP:port, and offers an in-page credential picker so the toolbar icon does not need to be visible.
 
@@ -11,7 +11,9 @@ Local Vault is an offline-first Chromium browser extension for password storage 
 5. If upgrading an earlier unpacked version, load/reload the new folder and accept the updated permissions. Keep the extension in the same browser profile to retain its encrypted vault.
 6. Open Local Vault once, create/unlock the vault, and add/import your logins.
 
-The extension injects a content script into ordinary HTTP/HTTPS pages and matching frames to detect common login fields. If the focused field is inside an embedded frame, Local Vault asks the main/top-level document to render the picker in that document's Popover API top layer. This avoids an iframe's stacking boundary, which can otherwise leave the picker behind a sign-in modal. After a deliberate credential selection, the background relays only that selected credential directly to the exact requesting frame; the top-level page receives labels, not passwords. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.
+Version 2.5.0 replaces the previous Popover API approach after it failed to display reliably over the reported login dialog. The picker is now mounted inside the closest visible HTML dialog/modal containing the focused login field and positioned relative to that container. When a form is in an embedded frame and the top document renders the picker, Local Vault searches the top document for its visible dialog and mounts inside it; when no dialog is found, it uses a viewport-level overlay. This matches the field-adjacent, page-injected approach used by established password managers more closely than a centered extension popup.
+
+The picker UI is kept in a closed shadow root, and the extension background remains responsible for credential lookup and per-entry password release. For embedded frames, the top-level document receives account labels only; after a deliberate selection, the background relays the selected credential directly to the originating frame. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.
 
 ## Hide the toolbar icon and use autofill
 
@@ -47,7 +49,7 @@ This is an explicit per-record choice because Basic Auth credentials may be rele
 - The unlocked session expires after 15 minutes without relevant activity, after manual lock, or when the browser session ends. The manager page itself locks after five minutes of inactivity.
 - Save suggestions are temporarily held in session storage and expire after five minutes. They are not persisted to the encrypted vault until the user confirms saving.
 - Passwords are necessarily exposed to a page when the user chooses to fill them there. A malicious or compromised site at the exact saved hostname can read a password after it is filled; only fill credentials on sites you trust. Use this extension only on a trusted device and trusted websites. On plain HTTP, Local Vault requires a separate confirmation before filling because the page/network can read the value.
-- The Popover API requires Chromium 114 or newer. The picker can overlay website-owned HTML dialogs/popovers, but cannot overlay browser-owned UI such as the native HTTP Basic Auth challenge dialog. The extension cannot run on browser-internal pages, and browser/site security restrictions can prevent access to some embedded or custom login forms. No password manager can reliably autofill every custom-built website widget.
+- The in-page picker is mounted within detected HTML dialog/modal containers and is positioned relative to the focused field or dialog. Any temporary positioning change is restored when the picker closes. Site-specific markup can still limit placement, especially if a page uses unusual clipping/stacking rules. It cannot overlay browser-owned UI such as the native HTTP Basic Auth challenge dialog. The extension cannot run on browser-internal pages, and browser/site security restrictions can prevent access to some embedded or custom login forms. No password manager can reliably autofill every custom-built website widget.
 - There is no master-password recovery. Keep it safe.
 - CSV files contain unencrypted passwords; protect and delete exports when finished.
 - Exact matching is by hostname and port, e.g. `example.com` differs from `example.com:8443`.
@@ -60,4 +62,5 @@ Run the core and background tests with Node.js:
 ```sh
 node tests/core.test.cjs
 node tests/background.test.cjs
+node tests/picker-modal-mount.test.cjs
 ```
