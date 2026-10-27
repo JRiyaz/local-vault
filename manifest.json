@@ -1,34 +1,54 @@
 {
   "manifest_version": 3,
   "name": "Local Vault",
-  "version": "1.0",
-  "description": "Minimal offline password saver and autofiller.",
+  "version": "2.4.0",
+  "description": "Offline encrypted password manager with top-frame in-page autofill, iframe login routing, save prompts, multi-step login support, and opt-in HTTP Basic Auth.",
+  "minimum_chrome_version": "114",
   "permissions": [
+    "activeTab",
+    "alarms",
+    "scripting",
     "storage",
     "webRequest",
-    "webRequestAuthProvider",
-    "activeTab",
-    "scripting"
-  ],
-  "host_permissions": [
-    "<all_urls>"
+    "webRequestAuthProvider"
   ],
   "icons": {
-    "16": "local-vault.png",
-    "48": "local-vault.png",
-    "128": "local-vault.png"
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   },
   "action": {
     "default_icon": {
-      "16": "local-vault.png",
-      "48": "local-vault.png",
-      "128": "local-vault.png"
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
     },
     "default_title": "Local Vault",
     "default_popup": "popup.html"
   },
+  "options_page": "options.html",
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'self'"
+  },
   "background": {
     "service_worker": "background.js"
   },
-  "options_page": "options.html"
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ]
 }

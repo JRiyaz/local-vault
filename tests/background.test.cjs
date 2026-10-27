@@ -1,0 +1,183 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const sessionStore = {};
+let onMessageHandler;
+let alarmHandler;
+const listeners = [];
+let authListener;
+const tabMessages = [];
+const chromeStub = {
+  runtime: {
+    id: 'test-extension-id',
+    getURL: (path = '') => `chrome-extension://test-extension-id/${path}`,
+    onMessage: { addListener(callback) { onMessageHandler = callback; } },
+    onInstalled: { addListener(callback) { listeners.push(callback); } },
+    onStartup: { addListener(callback) { listeners.push(callback); } },
+    async openOptionsPage() {},
+    async sendMessage() { return { ok: true }; }
+  },
+  storage: {
+    session: {
+      async setAccessLevel() {},
+      async get(key) { return key in sessionStore ? { [key]: sessionStore[key] } : {}; },
+      async set(value) { Object.assign(sessionStore, value); },
+      async remove(key) { delete sessionStore[key]; }
+    }
+  },
+  tabs: {
+    async sendMessage(tabId, message, options) {
+      tabMessages.push({ tabId, message, options });
+      if (message.type === 'localVault:fillIntoFrame') return { ok: true };
+      return { ok: true };
+    }
+  },
+  alarms: {
+    create() {},
+    onAlarm: { addListener(callback) { alarmHandler = callback; } }
+  },
+  webRequest: { onAuthRequired: { addListener(callback, filter, extra) { authListener = callback; } } }
+};
+
+const context = { chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number, crypto: require('node:crypto') };
+vm.createContext(context);
+vm.runInContext(fs.readFileSync(require.resolve('../background.js'), 'utf8'), context);
+
+function send(message, sender) {
+  return new Promise((resolve, reject) => {
+    try {
+      const keepAlive = onMessageHandler(message, sender, resolve);
+      assert.equal(keepAlive, true);
+    } catch (error) { reject(error); }
+  });
+}
+
+(async () => {
+  const extensionSender = { url: 'chrome-extension://test-extension-id/options.html' };
+  const pageSender = { url: 'https://example.com/login', tab: { id: 1 }, frameId: 0 };
+  const data = [{ id: '1', site: 'example.com', title: 'Work', username: 'riyaz@example.com', password: 'secret' }];
+  assert.equal((await send({ type: 'localVault:setSession', credentials: data }, extensionSender)).ok, true);
+
+  let response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.credentials.length, 1);
+  assert.equal(response.credentials[0].username, 'riyaz@example.com');
+  assert.equal('password' in response.credentials[0], false, 'discovery returns metadata only, never passwords');
+
+  response = await send({ type: 'localVault:getCredential', site: 'example.com', credentialId: '1' }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.credential.password, 'secret', 'only an explicitly selected credential is returned');
+  const childSender = { url: 'https://example.com/embed/login', tab: { id: 42 }, frameId: 7 };
+  const topSender = { url: 'https://chatgpt.com/', tab: { id: 42 }, frameId: 0 };
+  const frameRequestId = 'a1b2c3d4-1111-4222-8333-1234567890ab';
+  response = await send({
+    type: 'localVault:requestTopFramePicker', requestId: frameRequestId, site: 'example.com', fieldType: 'password', secure: true
+  }, childSender);
+  assert.equal(response.ok, true, 'an embedded login frame can ask the main frame to show the picker');
+  assert.equal(tabMessages.at(-1).tabId, 42);
+  assert.equal(tabMessages.at(-1).options.frameId, 0, 'picker UI is sent to the top-level document');
+  assert.equal(tabMessages.at(-1).message.type, 'localVault:topFramePicker');
+  response = await send({ type: 'localVault:getRoutedMatches', requestId: frameRequestId }, topSender);
+  assert.equal(response.ok, true, 'the top-frame picker can retrieve only metadata for its authorized child frame');
+  assert.equal(response.credentials.length, 1);
+  assert.equal('password' in response.credentials[0], false);
+  response = await send({ type: 'localVault:fillRoutedCredential', requestId: frameRequestId, credentialId: '1' }, topSender);
+  assert.equal(response.ok, true, 'a selected credential is relayed to the original requesting frame');
+  assert.equal(tabMessages.at(-1).options.frameId, 7, 'credential filling targets only the frame that asked for it');
+  assert.equal(tabMessages.at(-1).message.credential.password, 'secret');
+  response = await send({ type: 'localVault:getRoutedMatches', requestId: frameRequestId }, { ...topSender, tab: { id: 43 } });
+  assert.equal(response.ok, false, 'a different tab cannot reuse a frame route token');
+  response = await send({
+    type: 'localVault:requestTopFramePicker', requestId: 'invalid', site: 'evil.example'
+  }, childSender);
+  assert.equal(response.ok, false, 'a frame cannot request credentials for a different site');
+
+  response = await send({ type: 'localVault:getCredential', site: 'evil.example', credentialId: '1' }, pageSender);
+  assert.equal(response.ok, false, 'credential retrieval is bound to the sender origin');
+  response = await send({ type: 'localVault:getCredential', site: 'example.com', credentialId: 'not-saved' }, pageSender);
+  assert.equal(response.ok, false, 'only saved credential ids can be retrieved');
+
+  response = await send({ type: 'localVault:getMatches', site: 'evil.example' }, pageSender);
+  assert.equal(response.ok, false, 'the requesting page cannot select a different site');
+  assert.equal(response.locked, true);
+
+  response = await send({ type: 'localVault:setSession', credentials: data }, pageSender);
+  assert.equal(response.ok, false, 'page scripts cannot populate the unlocked session');
+
+  const authCredentials = [
+    ...data,
+    { id: 'basic-1', site: 'example.com', title: 'Basic portal', username: 'basic-user', password: 'basic-secret', authType: 'basic' }
+  ];
+  assert.equal((await send({ type: 'localVault:setSession', credentials: authCredentials }, extensionSender)).ok, true);
+  response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
+  assert.equal(response.credentials.length, 1, 'native HTTP Basic Auth entries must not show as web-form entries');
+
+  let authResult;
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), JSON.stringify({ authCredentials: { username: 'basic-user', password: 'basic-secret' } }));
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-cleartext', url: 'http://example.com/private' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), '{}', 'Basic Auth credentials must not be sent over cleartext HTTP');
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), '{}', 'a second challenge for a request must not loop by re-sending bad credentials');
+
+  const duplicate = await send({
+    type: 'localVault:queueCapture', site: 'example.com', title: 'Sign in', username: 'riyaz@example.com', password: 'secret', openManager: false
+  }, pageSender);
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.alreadySaved, true, 'the background deduplicates exact credentials without disclosing stored passwords');
+
+  const pending = await send({
+    type: 'localVault:queueCapture', site: 'example.com', title: 'Register', username: 'new-user', password: 'new-secret', openManager: false
+  }, pageSender);
+  assert.equal(pending.ok, true);
+  response = await send({ type: 'localVault:getPendingForPage' }, pageSender);
+  assert.equal(response.captures.length, 1);
+  assert.equal(response.captures[0].username, 'new-user');
+  assert.equal('password' in response.captures[0], false, 'page content scripts must not receive pending candidate passwords from background storage');
+  response = await send({ type: 'localVault:getPendingCaptures' }, extensionSender);
+  assert.equal(response.captures[0].password, 'new-secret', 'trusted extension manager can access the temporary candidate');
+  assert.equal((await send({ type: 'localVault:clearPendingCapture', captureId: pending.captureId }, pageSender)).ok, true, 'a page may dismiss only its own pending suggestion');
+  response = await send({ type: 'localVault:getPendingCaptures' }, extensionSender);
+  assert.equal(response.captures.length, 0, 'dismissed suggestion is cleared');
+
+  const childCapture = await send({
+    type: 'localVault:queueCapture', site: 'example.com', title: 'Embedded Register', username: 'iframe-user', password: 'iframe-secret', openManager: false
+  }, childSender);
+  assert.equal(childCapture.ok, true, 'embedded signup can create a pending save suggestion');
+  assert.equal(tabMessages.at(-1).message.type, 'localVault:topFrameSavePrompt', 'signup save prompt is displayed in the top-level page');
+  const saveRouteId = tabMessages.at(-1).message.requestId;
+  response = await send({ type: 'localVault:fillRoutedCredential', requestId: saveRouteId, credentialId: '1' }, topSender);
+  assert.equal(response.ok, false, 'a save-prompt route cannot be reused to retrieve a password');
+  response = await send({
+    type: 'localVault:openRoutedPendingCapture', requestId: saveRouteId, captureId: childCapture.captureId
+  }, topSender);
+  assert.equal(response.ok, true, 'top-level save prompt can open the extension manager for an embedded signup');
+  response = await send({
+    type: 'localVault:clearRoutedPendingCapture', requestId: saveRouteId, captureId: childCapture.captureId
+  }, topSender);
+  assert.equal(response.ok, true, 'top-level save prompt can dismiss the correct embedded signup suggestion');
+  response = await send({ type: 'localVault:getPendingCaptures' }, extensionSender);
+  assert.equal(response.captures.length, 0, 'routed save suggestion is cleared after dismissal');
+
+  response = await send({ type: 'localVault:queueCapture', site: 'evil.example', username: 'x', password: 'secret' }, pageSender);
+  assert.equal(response.ok, false, 'a page cannot queue a credential for another site');
+
+  const multipleBasics = [
+    { id: 'basic-1', site: 'example.com', username: 'basic-user', password: 'basic-secret', authType: 'basic' },
+    { id: 'basic-2', site: 'example.com', username: 'other-user', password: 'other-secret', authType: 'basic' }
+  ];
+  assert.equal((await send({ type: 'localVault:setSession', credentials: multipleBasics }, extensionSender)).ok, true);
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-2', url: 'https://example.com/private' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), '{}', 'ambiguous Basic Auth entries must not be selected automatically');
+
+  assert.equal((await send({ type: 'localVault:lockSession' }, extensionSender)).ok, true);
+  response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
+  assert.equal(response.ok, false);
+  assert.equal(response.locked, true);
+
+  console.log('All Local Vault background session and Basic Auth tests passed.');
+})().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

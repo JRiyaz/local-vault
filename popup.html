@@ -1,19 +1,74 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <title>Local Vault</title>
-    <style>
-        body { font-family: system-ui, sans-serif; width: 220px; padding: 12px; background: #1e1e1e; color: #fff; margin: 0; }
-        button { width: 100%; padding: 10px; margin-bottom: 8px; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
-        button:hover { background: #2563eb; }
-        .secondary { background: #4b5563; }
-        .secondary:hover { background: #374151; }
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local Vault</title>
+  <link rel="stylesheet" href="popup.css">
 </head>
-<body>
-    <button id="btnAutofill">Autofill Credentials</button>
-    <button id="btnSave">Save from form inputs</button>
-    <button id="btnManage" class="secondary">Manage Passwords</button>
-    <script src="popup.js"></script>
+<body class="popup-body">
+  <header class="popup-header">
+    <img src="icons/icon48.png" alt="" class="popup-logo">
+    <div><div class="popup-brand">Local Vault</div><div class="popup-subtitle">Your passwords stay on this device</div></div>
+    <button id="btnManage" class="icon-btn" title="Open vault manager" aria-label="Open vault manager">↗</button>
+  </header>
+
+  <main>
+    <section id="setupState" class="popup-state hidden">
+      <div class="state-icon">🔐</div>
+      <h2>Create your vault</h2>
+      <p class="muted">Set up a master password in the full vault manager before saving any logins.</p>
+      <button id="btnCreateVault" class="btn btn-primary full-width">Create vault</button>
+    </section>
+
+    <section id="lockedState" class="popup-state hidden">
+      <div id="currentSiteBadge" class="site-badge">Checking current website…</div>
+      <h2>Unlock your vault</h2>
+      <p class="muted">Enter your master password to view credentials for this site.</p>
+      <form id="unlockForm">
+        <label class="sr-only" for="masterPassword">Master password</label>
+        <input id="masterPassword" type="password" autocomplete="current-password" placeholder="Master password" required>
+        <button id="btnUnlock" class="btn btn-primary full-width" type="submit">Unlock vault</button>
+      </form>
+      <p id="unlockMessage" class="message" role="status"></p>
+    </section>
+
+    <section id="unlockedState" class="hidden">
+      <div class="site-line">
+        <div><div class="eyebrow">CURRENT SITE</div><div id="siteName" class="current-site">—</div></div>
+        <button id="btnLock" class="text-button" type="button">Lock</button>
+      </div>
+      <div class="popup-actions">
+        <button id="btnSavePage" class="btn btn-primary" type="button">＋ Save from page</button>
+        <button id="btnManualAdd" class="btn btn-plain" type="button">＋ Add login</button>
+      </div>
+      <div id="credentialList" class="popup-credential-list"></div>
+      <div id="popupMessage" class="message" role="status"></div>
+    </section>
+
+    <section id="saveFormState" class="hidden">
+      <div class="save-form-header"><div><div class="eyebrow">NEW LOGIN</div><h2>Save credential</h2></div><button id="btnCancelSave" class="icon-btn" aria-label="Cancel save">×</button></div>
+      <form id="credentialForm">
+        <label class="field-label" for="credentialTitle">Label</label>
+        <input id="credentialTitle" placeholder="e.g. Work account" autocomplete="off">
+        <label class="field-label" for="credentialSite">Domain / IP:port</label>
+        <input id="credentialSite" required autocomplete="url" placeholder="example.com or 10.0.0.5:8080">
+        <label class="field-label" for="credentialUsername">Username</label>
+        <input id="credentialUsername" autocomplete="username" placeholder="Username, email, or mobile">
+        <label class="field-label" for="credentialAuthType">Login type</label>
+        <select id="credentialAuthType"><option value="form">Website form</option><option value="basic">HTTP Basic Auth</option></select>
+        <label class="field-label" for="credentialPassword">Password</label>
+        <div class="password-row"><input id="credentialPassword" type="password" autocomplete="new-password" required><button id="btnGenerate" class="text-button" type="button">Generate</button></div>
+        <label class="field-label" for="credentialNotes">Notes (optional)</label>
+        <textarea id="credentialNotes" rows="2" placeholder="Anything useful to remember"></textarea>
+        <p id="saveMessage" class="message" role="status"></p>
+        <div class="form-actions"><button id="btnCancelSaveBottom" class="btn btn-plain" type="button">Cancel</button><button class="btn btn-primary" type="submit">Save login</button></div>
+      </form>
+    </section>
+  </main>
+  <footer class="popup-footer"><span><span class="status-dot"></span> Encrypted local vault</span><button id="btnOpenManager" class="text-button" type="button">Manage passwords ↗</button></footer>
+
+  <script src="vault-core.js"></script>
+  <script src="popup.js"></script>
 </body>
 </html>
