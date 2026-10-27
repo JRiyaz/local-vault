@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Vault Management</title>
+    <style>
+        body { font-family: system-ui, sans-serif; padding: 30px; background: #1a1a1a; color: #eee; max-width: 900px; margin: auto; }
+        table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        th, td { border: 1px solid #333; padding: 12px; text-align: left; }
+        th { background: #2a2a2a; }
+        input { background: #222; color: #fff; border: 1px solid #444; padding: 8px; border-radius: 4px; width: 100%; box-sizing: border-box; }
+        button { cursor: pointer; padding: 8px 12px; margin-right: 4px; background: #3a3a3a; color: white; border: none; border-radius: 4px; }
+        button:hover { background: #4a4a4a; }
+        .pass-wrapper { display: flex; gap: 8px; }
+        .toggle-btn { background: #444; min-width: 65px; }
+        .danger { background: #ef4444; }
+        .danger:hover { background: #dc2626; }
+        .add-form { background: #2a2a2a; padding: 15px; border-radius: 6px; display: flex; gap: 10px; margin-bottom: 30px; border: 1px solid #333; }
+        .add-form input { flex: 1; }
+        .add-form button { background: #3b82f6; white-space: nowrap; }
+        .add-form button:hover { background: #2563eb; }
+    </style>
+</head>
+<body>
+    <h2>Add New Credential</h2>
+    <div class="add-form">
+        <input type="text" id="newDomain" placeholder="Domain (e.g., 172.27.2.72)">
+        <input type="text" id="newUsername" placeholder="Username">
+        <input type="password" id="newPassword" placeholder="Password">
+        <button id="btnAdd">Save to Vault</button>
+    </div>
+
+    <h2>Saved Credentials</h2>
+    <table id="vaultTable"></table>
+    <script src="options.js"></script>
+</body>
+</html>

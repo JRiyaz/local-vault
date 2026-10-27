@@ -3,12 +3,32 @@
   "name": "Local Vault",
   "version": "1.0",
   "description": "Minimal offline password saver and autofiller.",
-  "permissions": ["storage"],
-  "content_scripts": [
-    {
-      "matches": ["<all_urls>"],
-      "js": ["content.js"]
-    }
-  ]
+  "permissions": [
+    "storage",
+    "webRequest",
+    "webRequestAuthProvider",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "local-vault.png",
+    "48": "local-vault.png",
+    "128": "local-vault.png"
+  },
+  "action": {
+    "default_icon": {
+      "16": "local-vault.png",
+      "48": "local-vault.png",
+      "128": "local-vault.png"
+    },
+    "default_title": "Local Vault",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_page": "options.html"
 }
-
