@@ -147,3 +147,7 @@ h3 { font-size: 14px; margin-bottom: 5px; }
 }
 .checkbox-line > span { min-width: 0; overflow-wrap: anywhere; }
 .checkbox-line .subtle { display: inline-block; max-width: 100%; }
+
+.field-label-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
+.field-label-row label { margin:0; }
+.field-label-row .btn { flex:0 0 auto; }

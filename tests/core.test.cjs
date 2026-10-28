@@ -25,6 +25,7 @@ vm.runInThisContext(fs.readFileSync(require.resolve('../vault-core.js'), 'utf8')
 const Vault = window.VaultCore;
 
 (async () => {
+  await assert.rejects(() => Vault.createVault('abcde'), /at least 7 characters/);
   await Vault.createVault('a-long-test-master-password');
   assert.equal(await Vault.hasVault(), true);
   const migrated = await Vault.unlockVault('a-long-test-master-password');
@@ -52,7 +53,7 @@ const Vault = window.VaultCore;
   assert.equal(reread.credentials.length, 2);
   assert.equal(reread.credentials.find((item) => item.id === credential.id).password, credential.password);
 
-  const basicCredential = Vault.makeCredential({ site: 'example.com:8080', title: 'Native Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic', allowInsecureHttpBasicAuth: true });
+  const basicCredential = Vault.makeCredential({ site: 'example.com:8080', title: 'Native Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic', autoBasicAuth: false });
   reread.credentials.push(basicCredential);
   await Vault.saveVault('a-long-test-master-password', reread);
 
@@ -64,18 +65,15 @@ const Vault = window.VaultCore;
   assert.equal(csvImportedCredential.password, credential.password);
   assert.equal(csvImportedCredential.notes, credential.notes);
   assert.equal(parsed.credentials.find((item) => item.title === 'Native Basic').authType, 'basic', 'CSV export/import must preserve HTTP Basic Auth login type');
-  assert.equal(parsed.credentials.find((item) => item.title === 'Native Basic').allowInsecureHttpBasicAuth, true, 'CSV export/import must preserve explicit insecure-HTTP opt-in');
-  const basicCsvWithoutHttpFlag = Vault.parseCsv('title,site,username,password,authType\nOld lab,http://lab.example:8080,lab-user,lab-secret,basic');
-  assert.equal(basicCsvWithoutHttpFlag.credentials[0].allowInsecureHttpBasicAuth, true, 'Basic Auth CSV rows without an HTTP flag use the new Basic Auth default');
-  const basicCsvExplicitlyDisabled = Vault.parseCsv('title,site,username,password,authType,allowInsecureHttpBasicAuth\nSafe lab,lab.example:8080,lab-user,lab-secret,basic,false');
-  assert.equal(basicCsvExplicitlyDisabled.credentials[0].allowInsecureHttpBasicAuth, false, 'CSV may explicitly keep HTTP Basic Auth disabled');
-  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x' }).allowInsecureHttpBasicAuth, true, 'new credentials default to the requested HTTP setting regardless of legacy login type');
-  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic' }).allowInsecureHttpBasicAuth, true, 'new Basic Auth entries default to HTTP enabled as requested');
-  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic', allowInsecureHttpBasicAuth: false }).allowInsecureHttpBasicAuth, false, 'an explicit user opt-out is respected');
+  assert.equal(parsed.credentials.find((item) => item.title === 'Native Basic').autoBasicAuth, false, 'CSV export/import preserves the single automatic Basic Auth option');
+  const basicCsvWithoutHttpFlag = Vault.parseCsv('title,site,username,password,authType,autoBasicAuth\nOld lab,http://lab.example:8080,lab-user,lab-secret,basic,true');
+  assert.equal(basicCsvWithoutHttpFlag.credentials[0].autoBasicAuth, true, 'CSV preserves the automatic Basic Auth option');
+  assert.equal('allowInsecureHttpBasicAuth' in basicCredential, false, 'new credentials no longer expose an insecure-HTTP toggle');
+  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', autoBasicAuth: true }).autoBasicAuth, true, 'automatic Basic Auth is a single per-entry option');
 
-  await Vault.changeMasterPassword('a-long-test-master-password', 'another-strong-master-password', reread);
+  await Vault.changeMasterPassword('a-long-test-master-password', 'abcdeFG', reread);
   await assert.rejects(() => Vault.unlockVault('a-long-test-master-password'), /Unable to unlock/);
-  assert.equal((await Vault.unlockVault('another-strong-master-password')).credentials.length, 3);
+  assert.equal((await Vault.unlockVault('abcdeFG')).credentials.length, 3, 'seven-character master passwords are accepted');
   assert.equal(Vault.generatePassword(24).length, 24);
   assert.equal(Vault.normalizeSite('https://EXAMPLE.com:8443/path'), 'example.com:8443');
   console.log('All Local Vault core tests passed.');

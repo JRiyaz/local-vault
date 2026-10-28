@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.2
+
+- Removed repeated Basic Auth limitation banners and separate username/password copy actions from the toolbar popup.
+- Removed the per-entry unencrypted-HTTP toggle; **Automatically answer Basic Auth prompts** is now the sole persistent Basic Auth option and applies to exact host:port matches on HTTP or HTTPS.
+- Added **Authenticate once & reload**, which arms a short-lived, tab-and-host-bound Basic Auth response for the account the user selected even if persistent automatic answering is off.
+- Added inline toolbar popup save/update for Basic Auth endpoints. When the popup only has a session view, it asks for the master password in the popup itself, decrypts the existing vault, updates a unique site+username match or adds a new entry, then re-encrypts the vault.
+- Lowered the master-password minimum from 10 to 7 characters for vault creation and password changes.
+- Moved **Generate strong password** onto the password-label row in the vault manager form.
+- Updated CSV shape/tests to remove the unencrypted-HTTP checkbox field while retaining compatibility with old imports.
+
 ## 2.6.1
 
 - Replaced extension-manager navigation from page save/update prompts with a Chrome-style in-page form containing editable username and password fields.

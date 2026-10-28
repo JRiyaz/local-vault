@@ -97,14 +97,13 @@
       const status = await chrome.runtime.sendMessage({ type: 'localVault:getSessionStatus', site: currentSite });
       if (status?.ok && status.unlocked) {
         sessionOnly = true;
-        $('btnSavePage').disabled = true;
-        $('btnManualAdd').disabled = true;
-        $('btnSavePage').title = 'Open Manage passwords and unlock there to edit the vault.';
-        $('btnManualAdd').title = 'Open Manage passwords and unlock there to edit the vault.';
+        $('btnSavePage').disabled = false;
+        $('btnManualAdd').disabled = false;
+        $('btnSavePage').title = '';
+        $('btnManualAdd').title = '';
         sessionCredentials = Array.isArray(status.credentials) ? status.credentials : [];
         vault = null;
         showState('unlockedState');
-        $('sessionResumedNotice').classList.remove('hidden');
         renderCredentials();
         return;
       }
@@ -115,7 +114,6 @@
     $('btnSavePage').title = '';
     $('btnManualAdd').title = '';
     sessionCredentials = [];
-    $('sessionResumedNotice').classList.add('hidden');
     showState('lockedState');
     $('masterPassword').focus();
     if (!currentSite) {
@@ -141,12 +139,11 @@
     if (!siteEntries.length) {
       const empty = document.createElement('div');
       empty.className = 'no-credentials';
-      empty.textContent = 'No saved logins for this site yet. Save a filled login form or add one manually.';
+      empty.textContent = 'No saved logins for this site yet. Use Add login to save credentials for this endpoint.';
       list.append(empty);
       return;
     }
 
-    const activeProtocol = (() => { try { return new URL(activeTab?.url || '').protocol; } catch { return ''; } })();
     siteEntries.forEach((credential) => {
       const item = document.createElement('article');
       item.className = 'credential-item';
@@ -163,7 +160,7 @@
       if (credential.autoBasicAuth) {
         const kind = document.createElement('div');
         kind.className = 'auth-kind';
-        kind.textContent = `Automatic Basic Auth enabled${activeProtocol === 'http:' && credential.allowInsecureHttpBasicAuth ? ' · HTTP is unencrypted' : ''}`;
+        kind.textContent = 'Automatic Basic Auth enabled';
         identity.append(kind);
       }
       const count = document.createElement('span');
@@ -180,110 +177,39 @@
       fill.addEventListener('click', () => fillCredential(credential, fill));
       item.append(fill);
 
-      const copyRow = document.createElement('div');
-      copyRow.className = 'popup-actions';
-      const copyUser = document.createElement('button');
-      copyUser.className = 'btn btn-plain';
-      copyUser.type = 'button';
-      copyUser.textContent = 'Copy username';
-      copyUser.addEventListener('click', () => copyCredentialValue(credential.username, 'Username'));
-      const copyPass = document.createElement('button');
-      copyPass.className = 'btn btn-plain';
-      copyPass.type = 'button';
-      copyPass.textContent = 'Copy password';
-      copyPass.addEventListener('click', async () => {
-        const full = await getFullCredential(credential);
-        if (full?.password) copyCredentialValue(full.password, 'Password');
-        else message('popupMessage', 'Could not retrieve this password. Unlock the vault again.');
-      });
-      copyRow.append(copyUser, copyPass);
-      item.append(copyRow);
-
-      if (credential.autoBasicAuth) {
-        const autoBasicCount = siteEntries.filter((entry) => entry.autoBasicAuth === true).length;
-        const httpBlocked = activeProtocol === 'http:' && credential.allowInsecureHttpBasicAuth !== true;
-        if (autoBasicCount > 1) {
-          const warning = document.createElement('div');
-          warning.className = 'auth-warning';
-          warning.textContent = 'Several credentials are enabled for automatic Basic Auth on this host:port. Local Vault will not guess which one to send.';
-          item.append(warning);
-        } else {
-          const retry = document.createElement('button');
-          retry.className = 'fill-button';
-          retry.type = 'button';
-          retry.textContent = httpBlocked ? 'HTTP Basic Auth blocked by setting' : 'Retry automatic Basic Auth';
-          retry.disabled = httpBlocked;
-          retry.addEventListener('click', () => retryBasicAuth(credential, retry, autoBasicCount));
-          item.append(retry);
-        }
-      } else {
-        const note = document.createElement('div');
-        note.className = 'auth-warning';
-        note.textContent = 'For browser-native Basic Auth dialogs, extensions cannot prefill the dialog fields. Copy the username and password above and paste them into the dialog. You can separately enable automatic Basic Auth in Manage passwords; that signs in without showing the dialog.';
-        item.append(note);
-      }
+      // The native HTTP Basic Auth dialog is browser-owned. This one-shot action
+      // answers the next matching challenge with this explicitly selected account,
+      // even when persistent automatic Basic Auth is switched off.
+      const retry = document.createElement('button');
+      retry.className = 'fill-button basic-auth-once';
+      retry.type = 'button';
+      retry.textContent = 'Authenticate once & reload';
+      retry.addEventListener('click', () => retryBasicAuth(credential, retry));
+      item.append(retry);
       list.append(item);
     });
   }
 
-  async function getFullCredential(credential) {
-    if (typeof credential.password === 'string') return credential;
-    try {
-      const selected = await chrome.runtime.sendMessage({
-        type: 'localVault:getSessionCredentialForExtension', credentialId: credential.id, site: currentSite
-      });
-      return selected?.ok && typeof selected.credential?.password === 'string' ? selected.credential : null;
-    } catch { return null; }
-  }
-
-  async function copyCredentialValue(value, label) {
-    if (!value) {
-      message('popupMessage', `${label} is empty.`);
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(value);
-      message('popupMessage', `${label} copied. Paste it into the browser authentication dialog.`, true);
-    } catch {
-      try {
-        const input = document.createElement('textarea');
-        input.value = value;
-        input.setAttribute('readonly', '');
-        input.style.position = 'fixed';
-        input.style.opacity = '0';
-        document.body.append(input);
-        input.select();
-        const copied = document.execCommand('copy');
-        input.remove();
-        message('popupMessage', copied ? `${label} copied. Paste it into the browser authentication dialog.` : `Could not copy ${label.toLowerCase()}.`, copied);
-      } catch {
-        message('popupMessage', `Could not copy ${label.toLowerCase()}.`);
-      }
-    }
-  }
-
-  async function retryBasicAuth(credential, button, matchingCount) {
+  async function retryBasicAuth(credential, button) {
     if (!activeTab?.id || credential?.site !== currentSite) {
-      message('popupMessage', 'The current site no longer matches this Basic Auth entry.');
+      message('popupMessage', 'The current site no longer matches this login.');
       return;
     }
-    if (matchingCount !== 1 || credential.autoBasicAuth !== true) {
-      message('popupMessage', 'Automatic Basic Auth is not enabled for this credential.');
-      return;
-    }
-    let protocol = '';
-    try { protocol = new URL(activeTab.url || '').protocol; } catch { /* invalid URL */ }
-    if (protocol === 'http:' && credential.allowInsecureHttpBasicAuth !== true) {
-      message('popupMessage', 'HTTP Basic Auth is disabled for this entry. Edit it in Manage passwords and explicitly enable the unsafe HTTP option only if this is a trusted isolated endpoint.');
-      return;
-    }
-    setButtonBusy(button, true, 'Retrying…');
+    setButtonBusy(button, true, 'Preparing login…');
+    message('popupMessage', '');
     try {
-      // This is explicitly opt-in automatic authentication; it skips the browser-owned dialog.
+      const armed = await chrome.runtime.sendMessage({
+        type: 'localVault:armOneShotBasicAuth', credentialId: credential.id,
+        site: currentSite, tabId: activeTab.id
+      });
+      if (!armed?.ok) throw new Error(armed?.reason === 'locked'
+        ? 'The vault session expired. Unlock Local Vault and try again.'
+        : 'Could not prepare a one-time Basic Auth login for this tab.');
       await chrome.tabs.reload(activeTab.id);
       window.close();
-    } catch {
-      message('popupMessage', 'Could not reload this tab. Close the browser authentication dialog and refresh the page.');
+    } catch (error) {
+      try { await chrome.runtime.sendMessage({ type: 'localVault:clearOneShotBasicAuth' }); } catch { /* Expiry is a final guard. */ }
+      message('popupMessage', error.message || 'Could not retry this login.');
       setButtonBusy(button, false);
     }
   }
@@ -303,8 +229,7 @@
       $('btnSavePage').title = '';
       $('btnManualAdd').title = '';
       sessionCredentials = [];
-      $('sessionResumedNotice').classList.add('hidden');
-      await publishSessionVault();
+        await publishSessionVault();
       $('masterPassword').value = '';
       renderCredentials();
       showState('unlockedState');
@@ -380,40 +305,95 @@
     $('credentialPassword').value = values.password || '';
     $('credentialNotes').value = values.notes || '';
     $('credentialAutoBasicAuth').checked = values.autoBasicAuth === true;
-    $('credentialAllowInsecureHttpBasicAuth').checked = values.allowInsecureHttpBasicAuth !== false;
     $('credentialPassword').type = 'password';
-    $('btnGenerate').textContent = 'Generate';
+    $('btnGenerate').textContent = 'Generate strong password';
+    $('saveMasterPassword').value = '';
+    $('saveMasterPasswordWrap').classList.toggle('hidden', Boolean(vault));
+    updateSaveActionLabel();
     message('saveMessage', '');
     showState('saveFormState');
     $('credentialTitle').focus();
   }
 
+  function getFormMatches(credentials = vault?.credentials || sessionCredentials || []) {
+    let site = '';
+    try { site = VaultCore.normalizeSite($('credentialSite').value); } catch { return []; }
+    const username = $('credentialUsername').value.trim();
+    if (!username) return [];
+    return credentials.filter((entry) => entry.site === site && entry.username === username);
+  }
+
+  function updateSaveActionLabel() {
+    const submit = $('btnCommitCredential');
+    if (!submit) return;
+    const matches = getFormMatches();
+    submit.textContent = matches.length === 1 ? 'Update login' : matches.length > 1 ? 'Save as new login' : 'Save login';
+  }
+
   async function saveCredential(event) {
     event.preventDefault();
-    const button = $('credentialForm').querySelector('button[type="submit"]');
+    const button = $('btnCommitCredential');
     message('saveMessage', '');
     setButtonBusy(button, true, 'Saving…');
     try {
-      const credential = VaultCore.makeCredential({
-        title: $('credentialTitle').value,
-        site: $('credentialSite').value,
-        username: $('credentialUsername').value,
-        password: $('credentialPassword').value,
-        notes: $('credentialNotes').value,
-        authType: 'form',
-        autoBasicAuth: $('credentialAutoBasicAuth').checked,
-        allowInsecureHttpBasicAuth: $('credentialAllowInsecureHttpBasicAuth').checked
-      });
-      vault.credentials.unshift(credential); // Same-site accounts are separate records by design.
-      await VaultCore.saveVault(masterPassword, vault);
+      let workingVault = vault;
+      let workingMasterPassword = masterPassword;
+      if (!workingVault) {
+        workingMasterPassword = $('saveMasterPassword').value;
+        if (!workingMasterPassword) throw new Error('Enter your master password to encrypt this login.');
+        try { workingVault = await VaultCore.unlockVault(workingMasterPassword); }
+        catch { throw new Error('Master password is incorrect, or the vault could not be decrypted.'); }
+      }
+      const site = VaultCore.normalizeSite($('credentialSite').value);
+      const username = $('credentialUsername').value.trim();
+      const password = $('credentialPassword').value;
+      if (!password) throw new Error('Enter a password before saving.');
+      const matches = username
+        ? workingVault.credentials.filter((entry) => entry.site === site && entry.username === username)
+        : [];
+      if (matches.length > 1) {
+        const credential = VaultCore.makeCredential({
+          title: $('credentialTitle').value, site, username, password,
+          notes: $('credentialNotes').value, authType: 'form',
+          autoBasicAuth: $('credentialAutoBasicAuth').checked
+        });
+        workingVault.credentials.unshift(credential);
+      } else if (matches.length === 1) {
+        const existing = matches[0];
+        const updated = VaultCore.makeCredential({
+          id: existing.id, createdAt: existing.createdAt,
+          title: $('credentialTitle').value || existing.title, site, username, password,
+          notes: $('credentialNotes').value || existing.notes || '',
+          authType: existing.authType || 'form', autoBasicAuth: $('credentialAutoBasicAuth').checked
+        });
+        const index = workingVault.credentials.findIndex((entry) => entry.id === existing.id);
+        workingVault.credentials[index] = updated;
+      } else {
+        workingVault.credentials.unshift(VaultCore.makeCredential({
+          title: $('credentialTitle').value, site, username, password,
+          notes: $('credentialNotes').value, authType: 'form',
+          autoBasicAuth: $('credentialAutoBasicAuth').checked
+        }));
+      }
+      await VaultCore.saveVault(workingMasterPassword, workingVault);
+      vault = workingVault;
+      masterPassword = workingMasterPassword;
+      sessionOnly = false;
+      sessionCredentials = [];
+      $('saveMasterPassword').value = '';
+      $('credentialPassword').value = '';
+      $('saveMasterPasswordWrap').classList.add('hidden');
+      $('btnSavePage').disabled = false;
+      $('btnManualAdd').disabled = false;
       await publishSessionVault();
-      message('popupMessage', 'Login saved securely.', true);
+      message('popupMessage', matches.length === 1 ? 'Login updated securely.' : 'Login saved securely.', true);
       renderCredentials();
       showState('unlockedState');
     } catch (error) {
       message('saveMessage', error.message || 'Could not save this login.');
     } finally {
       setButtonBusy(button, false);
+      updateSaveActionLabel();
     }
   }
 
@@ -513,7 +493,6 @@
     $('btnSavePage').title = '';
     $('btnManualAdd').title = '';
     sessionCredentials = [];
-    $('sessionResumedNotice').classList.add('hidden');
     $('masterPassword').value = '';
     message('unlockMessage', '');
     message('popupMessage', '');
@@ -528,13 +507,20 @@
   $('btnSavePage').addEventListener('click', saveFromPage);
   $('btnManualAdd').addEventListener('click', () => openCredentialForm({ site: currentSite }));
   $('btnLock').addEventListener('click', lock);
-  $('btnCancelSave').addEventListener('click', () => showState('unlockedState'));
-  $('btnCancelSaveBottom').addEventListener('click', () => showState('unlockedState'));
+  function cancelCredentialForm() {
+    $('saveMasterPassword').value = '';
+    $('credentialPassword').value = '';
+    $('credentialForm').reset();
+    showState('unlockedState');
+  }
+  $('btnCancelSave').addEventListener('click', cancelCredentialForm);
+  $('btnCancelSaveBottom').addEventListener('click', cancelCredentialForm);
   $('credentialForm').addEventListener('submit', saveCredential);
+  ['credentialSite', 'credentialUsername'].forEach((id) => $(id).addEventListener('input', updateSaveActionLabel));
   $('btnGenerate').addEventListener('click', () => {
     $('credentialPassword').value = VaultCore.generatePassword();
     $('credentialPassword').type = 'text';
-    $('btnGenerate').textContent = 'Generated';
+    $('btnGenerate').textContent = 'Generate again';
   });
 
   document.addEventListener('DOMContentLoaded', () => {

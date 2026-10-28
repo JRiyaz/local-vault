@@ -14,10 +14,13 @@ assert.match(popup, /if\s*\(!published\?\.ok\)/,
 assert.match(popup, /type:\s*'localVault:touchSession'/,
   'the popup must verify that the session was activated');
 assert.match(popup, /type:\s*'localVault:getSessionStatus'/, 'popup should resume the temporary session when reopened');
-assert.match(popup, /btnSavePage'\)\.disabled = true/, 'session-only popup must not pretend it can edit the encrypted vault without the master password');
+assert.match(popup, /saveMasterPasswordWrap/, 'session-only popup offers an inline master-password field when saving');
+assert.match(popup, /workingVault = await VaultCore\.unlockVault\(workingMasterPassword\)/, 'popup can decrypt the existing vault inline before saving/updating a credential');
+assert.match(popup, /matches.length === 1/, 'popup updates a unique site-and-username match instead of creating a duplicate');
 assert.match(popup, /type:\s*'localVault:getSessionCredentialForExtension'/, 'popup should request a single credential only after selection');
-assert.match(popup, /Retry automatic Basic Auth/, 'popup offers a deliberate retry for an entry that opted into automatic Basic Auth');
-assert.match(popup, /extensions cannot prefill the dialog fields/i, 'popup explains the native-dialog limitation and provides copy actions instead');
+assert.match(popup, /Authenticate once & reload/, 'popup offers a one-time selected-credential Basic Auth retry');
+assert.match(popup, /localVault:armOneShotBasicAuth/, 'popup arms the selected credential for one request instead of separate clipboard actions');
+assert.doesNotMatch(popup, /sessionResumedNotice|Copy username|Copy password|browser-owned: use Copy/i, 'popup removes Basic Auth limitation notices and separate copy buttons');
 assert.match(content, /message\?\.type\s*===\s*'localVault:sessionChanged'/,
   'content scripts must refresh the picker after the session changes');
 

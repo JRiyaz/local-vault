@@ -34,7 +34,6 @@
     </section>
 
     <section id="unlockedState" class="hidden">
-      <div id="sessionResumedNotice" class="notice hidden">Vault is unlocked for autofill in this browser session. Basic Auth dialogs are browser-owned: use Copy username / Copy password to fill them manually, or explicitly enable automatic Basic Auth for an entry. Adding or editing saved entries requires the manager.</div>
       <div class="site-line">
         <div><div class="eyebrow">CURRENT SITE</div><div id="siteName" class="current-site">—</div></div>
         <button id="btnLock" class="text-button" type="button">Lock</button>
@@ -56,14 +55,14 @@
         <input id="credentialSite" required autocomplete="url" placeholder="example.com or 10.0.0.5:8080">
         <label class="field-label" for="credentialUsername">Username</label>
         <input id="credentialUsername" autocomplete="username" placeholder="Username, email, or mobile">
-        <div class="popup-warning"><label class="checkbox-line"><input id="credentialAutoBasicAuth" type="checkbox"><span><strong>Automatically answer browser Basic Auth prompts</strong><br><span class="muted">Off by default. Enabling this sends credentials automatically; extensions cannot prefill the browser-owned dialog fields.</span></span></label></div>
-        <div class="popup-warning"><label class="checkbox-line"><input id="credentialAllowInsecureHttpBasicAuth" type="checkbox" checked><span><strong>Allow automatic Basic Auth over unencrypted HTTP</strong><br><span class="muted">WARNING: HTTP sends credentials without encryption. Default enabled as requested; applies only when automatic Basic Auth is enabled and should be used only on a trusted isolated LAN/test service.</span></span></label></div>
-        <label class="field-label" for="credentialPassword">Password</label>
-        <div class="password-row"><input id="credentialPassword" type="password" autocomplete="new-password" required><button id="btnGenerate" class="text-button" type="button">Generate</button></div>
+        <div class="field-label-row"><label class="field-label" for="credentialPassword">Password</label><button id="btnGenerate" class="text-button" type="button">Generate strong password</button></div>
+        <div class="password-row"><input id="credentialPassword" type="password" autocomplete="new-password" required></div>
+        <div class="popup-basic-setting"><label class="checkbox-line"><input id="credentialAutoBasicAuth" type="checkbox"><span><strong>Automatically answer Basic Auth prompts</strong></span></label></div>
+        <div id="saveMasterPasswordWrap" class="hidden"><label class="field-label" for="saveMasterPassword">Master password to save securely</label><input id="saveMasterPassword" type="password" autocomplete="current-password" placeholder="Enter master password"></div>
         <label class="field-label" for="credentialNotes">Notes (optional)</label>
         <textarea id="credentialNotes" rows="2" placeholder="Anything useful to remember"></textarea>
         <p id="saveMessage" class="message" role="status"></p>
-        <div class="form-actions"><button id="btnCancelSaveBottom" class="btn btn-plain" type="button">Cancel</button><button class="btn btn-primary" type="submit">Save login</button></div>
+        <div class="form-actions"><button id="btnCancelSaveBottom" class="btn btn-plain" type="button">Cancel</button><button id="btnCommitCredential" class="btn btn-primary" type="submit">Save login</button></div>
       </form>
     </section>
   </main>

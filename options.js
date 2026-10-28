@@ -196,7 +196,7 @@
 
       const user = document.createElement('div');
       user.className = 'credential-user';
-      user.textContent = `${credential.username || 'No username'}${credential.autoBasicAuth ? ' · Automatic Basic Auth enabled' : ''}${credential.autoBasicAuth && credential.allowInsecureHttpBasicAuth ? ' · HTTP allowed (unsafe)' : ''}`;
+      user.textContent = `${credential.username || 'No username'}${credential.autoBasicAuth ? ' · Automatic Basic Auth enabled' : ''}`;
       const note = document.createElement('div');
       note.className = 'credential-note';
       note.textContent = credential.notes || '';
@@ -257,7 +257,6 @@
     $('fieldUsername').value = suggestion?.username ?? existing?.username ?? '';
     $('fieldPassword').value = suggestion?.password ?? existing?.password ?? '';
     $('fieldAutoBasicAuth').checked = (suggestion?.autoBasicAuth ?? existing?.autoBasicAuth ?? false) === true;
-    $('fieldAllowInsecureHttpBasicAuth').checked = suggestion?.allowInsecureHttpBasicAuth ?? (existing?.authType === 'basic' ? existing.allowInsecureHttpBasicAuth !== false : true);
     $('fieldPassword').type = 'password';
     $('btnTogglePassword').textContent = 'Show';
     $('fieldNotes').value = existing?.notes || '';
@@ -284,7 +283,6 @@
         notes: $('fieldNotes').value,
         authType: oldEntry?.authType || 'form',
         autoBasicAuth: $('fieldAutoBasicAuth').checked,
-        allowInsecureHttpBasicAuth: $('fieldAllowInsecureHttpBasicAuth').checked
       });
       if (oldEntry) {
         const index = vault.credentials.findIndex((item) => item.id === oldEntry.id);

@@ -9,6 +9,7 @@ const SESSION_KEY = 'localVaultUnlockedSession';
 const CAPTURES_KEY = 'localVaultPendingCaptures';
 const SELECTED_CAPTURE_KEY = 'localVaultSelectedCapture';
 const FRAME_ROUTES_KEY = 'localVaultFrameRoutes';
+const BASIC_ONESHOT_KEY = 'localVaultBasicAuthOneShot';
 const FRAME_ROUTE_TTL_MS = 2 * 60 * 1000;
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 const CAPTURE_TTL_MS = 5 * 60 * 1000;
@@ -38,7 +39,7 @@ function parseWebUrl(value) {
 }
 
 async function clearSession() {
-  if (chrome.storage.session) await chrome.storage.session.remove(SESSION_KEY);
+  if (chrome.storage.session) await chrome.storage.session.remove([SESSION_KEY, BASIC_ONESHOT_KEY]);
 }
 
 function toSessionCredentials(credentials) {
@@ -53,7 +54,6 @@ function toSessionCredentials(credentials) {
       notes: String(item.notes || ''),
       authType: item.authType === 'basic' ? 'basic' : 'form',
       autoBasicAuth: item.autoBasicAuth === true,
-      allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth !== false,
       createdAt: item.createdAt || '',
       updatedAt: item.updatedAt || ''
     }));
@@ -230,6 +230,33 @@ async function handleMessage(message, sender) {
     return { ok: Boolean(session) };
   }
 
+  if (message.type === 'localVault:armOneShotBasicAuth') {
+    if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
+    const site = String(message.site || '').toLowerCase();
+    const credentialId = String(message.credentialId || '');
+    const tabId = Number(message.tabId);
+    if (!site || !credentialId || !Number.isInteger(tabId)) return { ok: false, reason: 'invalid-request' };
+    let tab;
+    try { tab = await chrome.tabs.get(tabId); } catch { return { ok: false, reason: 'tab-unavailable' }; }
+    const tabUrl = parseWebUrl(tab?.url);
+    if (!tabUrl || tabUrl.host.toLowerCase() !== site) return { ok: false, reason: 'site-mismatch' };
+    const session = await getActiveSession();
+    if (!session) return { ok: false, reason: 'locked' };
+    if (!session.credentials.some((item) => item.id === credentialId && item.site === site)) {
+      return { ok: false, reason: 'credential-not-found' };
+    }
+    await chrome.storage.session.set({ [BASIC_ONESHOT_KEY]: {
+      credentialId, site, tabId, expiresAt: Date.now() + 15000
+    } });
+    return { ok: true, expiresInMs: 15000 };
+  }
+
+  if (message.type === 'localVault:clearOneShotBasicAuth') {
+    if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
+    await chrome.storage.session.remove(BASIC_ONESHOT_KEY);
+    return { ok: true };
+  }
+
   // The toolbar popup is short-lived and closes when browser-native auth UI takes focus.
   // Let trusted extension pages resume an existing unlocked session without saving the master password.
   if (message.type === 'localVault:getSessionStatus') {
@@ -243,7 +270,6 @@ async function handleMessage(message, sender) {
         id: item.id, site: item.site, title: item.title, username: item.username,
         authType: item.authType === 'basic' ? 'basic' : 'form',
         autoBasicAuth: item.autoBasicAuth === true,
-        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth !== false,
         updatedAt: item.updatedAt || ''
       }));
     return { ok: true, unlocked: true, credentials, lastActivityAt: session.lastActivityAt };
@@ -539,13 +565,12 @@ async function handleMessage(message, sender) {
         username: capture.username, password: capture.password,
         notes: existing.notes || '', authType: existing.authType || 'form',
         autoBasicAuth: existing.autoBasicAuth === true,
-        allowInsecureHttpBasicAuth: existing.allowInsecureHttpBasicAuth !== false
       });
       finalAction = 'updated';
     } else {
       payload.credentials.unshift(VaultCore.makeCredential({
         title: capture.title, site: capture.site, username: capture.username, password: capture.password,
-        notes: '', authType: 'form', autoBasicAuth: false, allowInsecureHttpBasicAuth: true
+        notes: '', authType: 'form', autoBasicAuth: false
       }));
     }
 
@@ -623,21 +648,37 @@ async function respondToBasicAuth(details, callback) {
       return;
     }
     const requestId = String(details.requestId || '');
+    const url = parseWebUrl(details.url);
+    if (!url) { callback({}); return; }
+
+    // A user can explicitly choose one credential for a single challenge from the toolbar
+    // popup. This works even when persistent automatic Basic Auth is disabled for that entry.
+    const armedStore = await chrome.storage.session.get(BASIC_ONESHOT_KEY);
+    const armed = armedStore[BASIC_ONESHOT_KEY];
+    if (armed && Number(armed.expiresAt) <= now) await chrome.storage.session.remove(BASIC_ONESHOT_KEY);
+    const oneShotMatches = armed && Number(armed.expiresAt) > now &&
+      Number(details.tabId) === Number(armed.tabId) && url.host.toLowerCase() === armed.site;
+    const session = await getActiveSession();
+    if (!session) { callback({}); return; }
+
+    if (oneShotMatches) {
+      const selected = session.credentials.find((item) => item.id === armed.credentialId && item.site === armed.site);
+      // Consume before returning credentials so a failed password cannot loop forever.
+      await chrome.storage.session.remove(BASIC_ONESHOT_KEY);
+      if (!selected) { callback({}); return; }
+      if (requestId) authAttempts.set(requestId, now);
+      callback({ authCredentials: { username: selected.username, password: selected.password } });
+      return;
+    }
+
     if (requestId && authAttempts.has(requestId)) {
       // A credential was already tried. Keep the guard for this request so a bad password cannot loop.
       callback({});
       return;
     }
-    const url = parseWebUrl(details.url);
-    if (!url) { callback({}); return; }
-    const session = await getActiveSession();
-    if (!session) { callback({}); return; }
     const matches = session.credentials.filter((item) => item.autoBasicAuth === true && item.site === url.host.toLowerCase());
-    // Never guess between multiple Basic Auth entries for the same origin.
+    // Never guess between multiple Basic Auth entries for the same exact host:port.
     if (matches.length !== 1) { callback({}); return; }
-    // Basic Auth auto-response is separately opted into per entry. HTTP is permitted only
-    // when that entry's explicit transport policy allows it.
-    if (url.protocol === 'http:' && matches[0].allowInsecureHttpBasicAuth !== true) { callback({}); return; }
     if (requestId) authAttempts.set(requestId, now);
     callback({ authCredentials: { username: matches[0].username, password: matches[0].password } });
   } catch (error) {
@@ -652,6 +693,20 @@ if (chrome.webRequest?.onAuthRequired) {
     { urls: ['http://*/*', 'https://*/*'] },
     ['asyncBlocking']
   );
+}
+
+
+if (chrome.tabs?.onUpdated?.addListener) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo?.status !== 'complete' || !chrome.storage.session) return;
+    chrome.storage.session.get(BASIC_ONESHOT_KEY).then((stored) => {
+      const armed = stored[BASIC_ONESHOT_KEY];
+      if (armed && Number(armed.tabId) === Number(tabId)) {
+        return chrome.storage.session.remove(BASIC_ONESHOT_KEY);
+      }
+      return undefined;
+    }).catch(() => {});
+  });
 }
 
 if (chrome.alarms) {

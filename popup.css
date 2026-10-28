@@ -60,3 +60,8 @@ textarea { resize: vertical; }
 .checkbox-line { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; justify-content: start; gap: 9px; width: 100%; min-width: 0; }
 .checkbox-line input[type="checkbox"] { width: 16px; min-width: 16px; height: 16px; flex: 0 0 16px; padding: 0; margin: 2px 0 0; }
 .checkbox-line > span { min-width: 0; overflow-wrap: anywhere; }
+
+.field-label-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.field-label-row .field-label { margin:8px 0 5px; }
+.field-label-row .text-button { white-space:nowrap; }
+.popup-basic-setting { margin:10px 0 4px; padding:10px; background:#f1f4fb; border:1px solid #dfe6f3; border-radius:9px; }

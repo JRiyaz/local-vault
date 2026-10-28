@@ -23,10 +23,15 @@ const chromeStub = {
       async setAccessLevel() {},
       async get(key) { return key in sessionStore ? { [key]: sessionStore[key] } : {}; },
       async set(value) { Object.assign(sessionStore, value); },
-      async remove(key) { delete sessionStore[key]; }
+      async remove(key) { for (const item of (Array.isArray(key) ? key : [key])) delete sessionStore[item]; }
     }
   },
   tabs: {
+    async get(tabId) {
+      const fixed = { 55: { id: 55, url: 'http://172.27.2.72:11119/' }, 56: { id: 56, url: 'http://172.27.2.72:11118/' } };
+      if (!fixed[tabId]) throw new Error('No such tab');
+      return fixed[tabId];
+    },
     async sendMessage(tabId, message, options) {
       tabMessages.push({ tabId, message, options });
       if (message.type === 'localVault:fillIntoFrame') return { ok: true };
@@ -154,14 +159,24 @@ function send(message, sender) {
   let authResult;
   await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
   assert.equal(JSON.stringify(authResult), JSON.stringify({ authCredentials: { username: 'basic-user', password: 'basic-secret' } }), 'explicit Basic Auth behavior is independent of the legacy authType field');
-  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-cleartext', url: 'http://example.com/private' }, (value) => { authResult = value; });
-  assert.equal(JSON.stringify(authResult), '{}', 'Basic Auth credentials must not be sent over cleartext HTTP by default');
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-cleartext', tabId: 1, url: 'http://example.com/private' }, (value) => { authResult = value; });
+  assert.deepEqual(JSON.parse(JSON.stringify(authResult)), { authCredentials: { username: 'basic-user', password: 'basic-secret' } }, 'the single Automatic Basic Auth option applies to matching HTTP and HTTPS challenges');
   const optedHttpCredential = [{ id: 'lab-basic', site: '172.27.2.72:11119', title: 'Lab Basic', username: 'zmi_user', password: 'lab-secret', authType: 'form', autoBasicAuth: true, allowInsecureHttpBasicAuth: true }];
   assert.equal((await send({ type: 'localVault:setSession', credentials: optedHttpCredential }, extensionSender)).ok, true);
-  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-opt-in', url: 'http://172.27.2.72:11119/' }, (value) => { authResult = value; });
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-opt-in', tabId: 55, url: 'http://172.27.2.72:11119/' }, (value) => { authResult = value; });
   assert.deepEqual(JSON.parse(JSON.stringify(authResult)), { authCredentials: { username: 'zmi_user', password: 'lab-secret' } }, 'a normal saved website login can be explicitly enabled for Basic Auth without changing its login type');
-  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-other-port', url: 'http://172.27.2.72:11118/' }, (value) => { authResult = value; });
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-other-port', tabId: 56, url: 'http://172.27.2.72:11118/' }, (value) => { authResult = value; });
   assert.equal(JSON.stringify(authResult), '{}', 'HTTP Basic Auth opt-in does not permit another port');
+  const manualBasicCredential = [{ id: 'manual-basic', site: '172.27.2.72:11119', title: 'Manual Basic', username: 'zmi_user', password: 'manual-secret', autoBasicAuth: false }];
+  assert.equal((await send({ type: 'localVault:setSession', credentials: manualBasicCredential }, extensionSender)).ok, true);
+  response = await send({ type: 'localVault:armOneShotBasicAuth', credentialId: 'manual-basic', site: '172.27.2.72:11119', tabId: 55 }, extensionSender);
+  assert.equal(response.ok, true, 'trusted popup can arm a one-time, explicitly selected Basic Auth login');
+  response = await send({ type: 'localVault:armOneShotBasicAuth', credentialId: 'manual-basic', site: '172.27.2.72:11119', tabId: 55 }, pageSender);
+  assert.equal(response.ok, false, 'webpages cannot arm one-time Basic Auth credentials');
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-one-shot-http', tabId: 55, url: 'http://172.27.2.72:11119/' }, (value) => { authResult = value; });
+  assert.deepEqual(JSON.parse(JSON.stringify(authResult)), { authCredentials: { username: 'zmi_user', password: 'manual-secret' } }, 'one-shot auth works on HTTP without changing the saved automatic-auth setting');
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-one-shot-consumed', tabId: 55, url: 'http://172.27.2.72:11119/' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), '{}', 'one-shot Basic Auth credential is consumed after one challenge');
   assert.equal((await send({ type: 'localVault:setSession', credentials: authCredentials }, extensionSender)).ok, true);
   await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
   assert.equal(JSON.stringify(authResult), '{}', 'a second challenge for a request must not loop by re-sending bad credentials');
