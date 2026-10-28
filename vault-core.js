@@ -186,8 +186,8 @@
   }
 
   function validateMasterPassword(password) {
-    if (typeof password !== 'string' || password.length < 7) {
-      throw new Error('Use a master password with at least 7 characters.');
+    if (typeof password !== 'string' || password.length < 4) {
+      throw new Error('Use a master password with at least 4 characters.');
     }
     if (password.length > 1024) throw new Error('The master password is too long.');
   }

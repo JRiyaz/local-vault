@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.6.3
+
+- Reduced the master-password minimum to 4 characters; any characters are accepted, with no letters-only restriction.
+- Removed the toolbar popup's **Save from page** and **Add login** buttons; use the page's inline save/update prompt or the manager for adding entries.
+- Placed **Fill credentials** and **Fill & reload** side by side for each saved login.
+- Improved the fill error message for browser-native HTTP Basic Auth challenges: HTML form autofill works on ordinary HTTP/HTTPS pages, while native Basic Auth uses the one-shot authentication path rather than DOM field injection.
+- Removed retention of the master password and full decrypted vault from the popup after unlocking; the popup now keeps only credential metadata and requests the selected credential from the background when needed.
+- Added regression checks for 4-character mixed master passwords and the simplified popup actions.
+
 ## 2.6.2
 
 - Removed repeated Basic Auth limitation banners and separate username/password copy actions from the toolbar popup.
@@ -16,7 +25,7 @@
 - Existing site + username entries are classified as updates; new identities are saved as new entries, and duplicate ambiguous matches require explicit confirmation.
 - When a master password is needed to re-encrypt the vault, the prompt remains inline; no save/update action opens the manager page.
 - Removed the conceptual dependency on a separate website-vs-Basic-Auth login type. All saved credentials can fill website forms; Basic Auth automatic answering is an independent per-credential opt-in.
-- Documented the Chromium API limitation: extensions cannot prefill fields in the browser-owned HTTP Basic Auth dialog. The popup provides copy actions when automatic answering is disabled; automatic answering bypasses the dialog and is never enabled implicitly.
+- Documented the Chromium API limitation: extensions cannot prefill fields in the browser-owned HTTP Basic Auth dialog. The popup provides a one-shot Fill & reload action when automatic answering is disabled; automatic answering bypasses the dialog and is never enabled implicitly.
 - Updated regression coverage for inline save/update, encrypted commit, type-independent matching, and native Basic Auth dialog guidance.
 
 

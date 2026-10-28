@@ -38,33 +38,10 @@
         <div><div class="eyebrow">CURRENT SITE</div><div id="siteName" class="current-site">—</div></div>
         <button id="btnLock" class="text-button" type="button">Lock</button>
       </div>
-      <div class="popup-actions">
-        <button id="btnSavePage" class="btn btn-primary" type="button">＋ Save from page</button>
-        <button id="btnManualAdd" class="btn btn-plain" type="button">＋ Add login</button>
-      </div>
       <div id="credentialList" class="popup-credential-list"></div>
       <div id="popupMessage" class="message" role="status"></div>
     </section>
 
-    <section id="saveFormState" class="hidden">
-      <div class="save-form-header"><div><div class="eyebrow">NEW LOGIN</div><h2>Save credential</h2></div><button id="btnCancelSave" class="icon-btn" aria-label="Cancel save">×</button></div>
-      <form id="credentialForm">
-        <label class="field-label" for="credentialTitle">Label</label>
-        <input id="credentialTitle" placeholder="e.g. Work account" autocomplete="off">
-        <label class="field-label" for="credentialSite">Domain / IP:port</label>
-        <input id="credentialSite" required autocomplete="url" placeholder="example.com or 10.0.0.5:8080">
-        <label class="field-label" for="credentialUsername">Username</label>
-        <input id="credentialUsername" autocomplete="username" placeholder="Username, email, or mobile">
-        <div class="field-label-row"><label class="field-label" for="credentialPassword">Password</label><button id="btnGenerate" class="text-button" type="button">Generate strong password</button></div>
-        <div class="password-row"><input id="credentialPassword" type="password" autocomplete="new-password" required></div>
-        <div class="popup-basic-setting"><label class="checkbox-line"><input id="credentialAutoBasicAuth" type="checkbox"><span><strong>Automatically answer Basic Auth prompts</strong></span></label></div>
-        <div id="saveMasterPasswordWrap" class="hidden"><label class="field-label" for="saveMasterPassword">Master password to save securely</label><input id="saveMasterPassword" type="password" autocomplete="current-password" placeholder="Enter master password"></div>
-        <label class="field-label" for="credentialNotes">Notes (optional)</label>
-        <textarea id="credentialNotes" rows="2" placeholder="Anything useful to remember"></textarea>
-        <p id="saveMessage" class="message" role="status"></p>
-        <div class="form-actions"><button id="btnCancelSaveBottom" class="btn btn-plain" type="button">Cancel</button><button id="btnCommitCredential" class="btn btn-primary" type="submit">Save login</button></div>
-      </form>
-    </section>
   </main>
   <footer class="popup-footer"><span><span class="status-dot"></span> Encrypted local vault</span><button id="btnOpenManager" class="text-button" type="button">Manage passwords ↗</button></footer>
 

@@ -25,7 +25,11 @@ vm.runInThisContext(fs.readFileSync(require.resolve('../vault-core.js'), 'utf8')
 const Vault = window.VaultCore;
 
 (async () => {
-  await assert.rejects(() => Vault.createVault('abcde'), /at least 7 characters/);
+  await assert.rejects(() => Vault.createVault('abc'), /at least 4 characters/);
+  await Vault.createVault('a1!b');
+  assert.equal(await Vault.hasVault(), true, 'four-character mixed master passwords are accepted without a letters-only restriction');
+  await chrome.storage.local.remove('localVaultEncrypted');
+  store['old-intranet.local:8000'] = { username: 'legacy-user', password: 'legacy-secret' };
   await Vault.createVault('a-long-test-master-password');
   assert.equal(await Vault.hasVault(), true);
   const migrated = await Vault.unlockVault('a-long-test-master-password');
@@ -71,9 +75,9 @@ const Vault = window.VaultCore;
   assert.equal('allowInsecureHttpBasicAuth' in basicCredential, false, 'new credentials no longer expose an insecure-HTTP toggle');
   assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', autoBasicAuth: true }).autoBasicAuth, true, 'automatic Basic Auth is a single per-entry option');
 
-  await Vault.changeMasterPassword('a-long-test-master-password', 'abcdeFG', reread);
+  await Vault.changeMasterPassword('a-long-test-master-password', 'a1!b', reread);
   await assert.rejects(() => Vault.unlockVault('a-long-test-master-password'), /Unable to unlock/);
-  assert.equal((await Vault.unlockVault('abcdeFG')).credentials.length, 3, 'seven-character master passwords are accepted');
+  assert.equal((await Vault.unlockVault('a1!b')).credentials.length, 3, 'four-character mixed master passwords are accepted');
   assert.equal(Vault.generatePassword(24).length, 24);
   assert.equal(Vault.normalizeSite('https://EXAMPLE.com:8443/path'), 'example.com:8443');
   console.log('All Local Vault core tests passed.');
