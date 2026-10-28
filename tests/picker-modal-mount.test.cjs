@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
+const optionsCss = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
 
 // The picker should be mounted inside the active page dialog when one is detected,
 // rather than centered at the document root and hidden underneath the dialog.
@@ -24,4 +25,16 @@ assert.doesNotMatch(source, /showPopover\(|hidePopover\(|popover-open|setAttribu
 assert.match(source, /window\.addEventListener\('resize', \(\) => \{ if \(activeField\) placePanel\(activeField, false\); \}/);
 assert.match(source, /window\.addEventListener\('scroll', \(\) => \{ if \(activeField\) placePanel\(activeField, false\); \}/);
 
-console.log('Local Vault dialog-aware picker mounting checks passed.');
+// The page must allow users to unlock inline rather than redirecting them to an extension page.
+assert.match(source, /function renderInlineUnlock\(/);
+assert.match(source, /type: 'localVault:unlockFromPage'/);
+assert.match(source, /Unlock & show logins/);
+assert.match(source, /onUnlocked:\s*async\s*\(\)\s*=>\s*\{[\s\S]*?showTopFramePicker\(message\)/);
+assert.doesNotMatch(source, /function askToUnlock\(field, candidate\)[\s\S]{0,650}localVault:openManager/,
+  'the locked picker should not open the extension manager just to unlock');
+
+// Checkbox inputs should not inherit the 100%-width text field rule that caused the Basic Auth label to drift away.
+assert.match(optionsCss, /\.form-field input\[type=\"checkbox\"\][\s\S]*?width:\s*16px/);
+assert.match(optionsCss, /\.checkbox-line\s*\{[\s\S]*?grid-template-columns:\s*16px minmax\(0, 1fr\)/);
+
+console.log('Local Vault dialog-aware picker and inline-unlock checks passed.');

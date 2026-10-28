@@ -13,6 +13,10 @@ assert.match(popup, /if\s*\(!published\?\.ok\)/,
   'the popup must reject a failed background session publish');
 assert.match(popup, /type:\s*'localVault:touchSession'/,
   'the popup must verify that the session was activated');
+assert.match(popup, /type:\s*'localVault:getSessionStatus'/, 'popup should resume the temporary session when reopened');
+assert.match(popup, /btnSavePage'\)\.disabled = true/, 'session-only popup must not pretend it can edit the encrypted vault without the master password');
+assert.match(popup, /type:\s*'localVault:getSessionCredentialForExtension'/, 'popup should request a single credential only after selection');
+assert.match(popup, /Retry Basic Auth on this page/, 'popup offers a deliberate retry after the first native challenge occurred while locked');
 assert.match(content, /message\?\.type\s*===\s*'localVault:sessionChanged'/,
   'content scripts must refresh the picker after the session changes');
 

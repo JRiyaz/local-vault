@@ -40,7 +40,18 @@ const chromeStub = {
   webRequest: { onAuthRequired: { addListener(callback, filter, extra) { authListener = callback; } } }
 };
 
-const context = { chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number, crypto: require('node:crypto') };
+const context = {
+  chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number, crypto: require('node:crypto'),
+  VaultCore: {
+    async unlockVault(password) {
+      if (password !== 'correct-master-password') throw new Error('Unable to unlock');
+      return { version: 1, credentials: [
+        { id: 'page-unlock-1', site: 'example.com', title: 'Inline Work', username: 'inline-user', password: 'inline-secret', authType: 'form' },
+        { id: 'page-unlock-basic', site: 'example.com', title: 'Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic', allowInsecureHttpBasicAuth: true }
+      ] };
+    }
+  }
+};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(require.resolve('../background.js'), 'utf8'), context);
 
@@ -57,9 +68,21 @@ function send(message, sender) {
   const extensionSender = { url: 'chrome-extension://test-extension-id/options.html' };
   const pageSender = { url: 'https://example.com/login', tab: { id: 1 }, frameId: 0 };
   const data = [{ id: '1', site: 'example.com', title: 'Work', username: 'riyaz@example.com', password: 'secret' }];
+  let response = await send({ type: 'localVault:unlockFromPage', site: 'evil.example', masterPassword: 'correct-master-password' }, pageSender);
+  assert.equal(response.ok, false, 'page unlock cannot target a different site');
+  response = await send({ type: 'localVault:unlockFromPage', site: 'example.com', masterPassword: 'wrong-password' }, pageSender);
+  assert.equal(response.ok, false, 'a wrong master password is rejected');
+  assert.equal(response.reason, 'unlock-failed');
+  response = await send({ type: 'localVault:unlockFromPage', site: 'example.com', masterPassword: 'correct-master-password' }, pageSender);
+  assert.equal(response.ok, true, 'a page can unlock only by supplying the valid master password in the isolated picker');
+  assert.equal('credentials' in response, false, 'page unlock success never includes the decrypted vault');
+  response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
+  assert.equal(response.ok, true, 'inline unlock activates the normal credential-matching flow');
+  assert.equal(response.credentials[0].username, 'inline-user');
+  await send({ type: 'localVault:lockSession' }, extensionSender);
   assert.equal((await send({ type: 'localVault:setSession', credentials: data }, extensionSender)).ok, true);
 
-  let response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
+  response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
   assert.equal(response.ok, true);
   assert.equal(response.credentials.length, 1);
   assert.equal(response.credentials[0].username, 'riyaz@example.com');
@@ -111,6 +134,20 @@ function send(message, sender) {
     { id: 'basic-1', site: 'example.com', title: 'Basic portal', username: 'basic-user', password: 'basic-secret', authType: 'basic' }
   ];
   assert.equal((await send({ type: 'localVault:setSession', credentials: authCredentials }, extensionSender)).ok, true);
+  response = await send({ type: 'localVault:getSessionStatus', site: 'example.com' }, extensionSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.unlocked, true, 'trusted popup can resume the existing unlocked session');
+  assert.equal(response.credentials.some((item) => item.id === 'basic-1'), true, 'session resume lists Basic Auth entry metadata');
+  assert.equal(response.credentials.some((item) => 'password' in item), false, 'session resume metadata must not include passwords');
+  response = await send({ type: 'localVault:getSessionStatus', site: 'example.com' }, pageSender);
+  assert.equal(response.ok, false, 'webpages cannot query the trusted popup session status');
+  response = await send({ type: 'localVault:getSessionCredentialForExtension', site: 'example.com', credentialId: 'basic-1' }, extensionSender);
+  assert.equal(response.ok, true, 'trusted popup may request one explicitly selected credential');
+  assert.equal(response.credential.password, 'basic-secret');
+  response = await send({ type: 'localVault:getSessionCredentialForExtension', site: 'evil.example', credentialId: 'basic-1' }, extensionSender);
+  assert.equal(response.ok, false, 'selected-credential retrieval remains exact-site scoped');
+  response = await send({ type: 'localVault:getSessionCredentialForExtension', site: 'example.com', credentialId: 'basic-1' }, pageSender);
+  assert.equal(response.ok, false, 'webpages cannot retrieve selected credentials through the popup endpoint');
   response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
   assert.equal(response.credentials.length, 1, 'native HTTP Basic Auth entries must not show as web-form entries');
 
@@ -118,7 +155,14 @@ function send(message, sender) {
   await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
   assert.equal(JSON.stringify(authResult), JSON.stringify({ authCredentials: { username: 'basic-user', password: 'basic-secret' } }));
   await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-cleartext', url: 'http://example.com/private' }, (value) => { authResult = value; });
-  assert.equal(JSON.stringify(authResult), '{}', 'Basic Auth credentials must not be sent over cleartext HTTP');
+  assert.equal(JSON.stringify(authResult), '{}', 'Basic Auth credentials must not be sent over cleartext HTTP by default');
+  const optedHttpCredential = [{ id: 'lab-basic', site: '172.27.2.72:11119', title: 'Lab Basic', username: 'zmi_user', password: 'lab-secret', authType: 'basic', allowInsecureHttpBasicAuth: true }];
+  assert.equal((await send({ type: 'localVault:setSession', credentials: optedHttpCredential }, extensionSender)).ok, true);
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-opt-in', url: 'http://172.27.2.72:11119/' }, (value) => { authResult = value; });
+  assert.deepEqual(JSON.parse(JSON.stringify(authResult)), { authCredentials: { username: 'zmi_user', password: 'lab-secret' } }, 'HTTP Basic Auth is answered only when the matching record explicitly opts in');
+  await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-http-other-port', url: 'http://172.27.2.72:11118/' }, (value) => { authResult = value; });
+  assert.equal(JSON.stringify(authResult), '{}', 'HTTP Basic Auth opt-in does not permit another port');
+  assert.equal((await send({ type: 'localVault:setSession', credentials: authCredentials }, extensionSender)).ok, true);
   await authListener({ isProxy: false, scheme: 'basic', requestId: 'auth-1', url: 'https://example.com/private' }, (value) => { authResult = value; });
   assert.equal(JSON.stringify(authResult), '{}', 'a second challenge for a request must not loop by re-sending bad credentials');
 
@@ -176,6 +220,25 @@ function send(message, sender) {
   response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
   assert.equal(response.ok, false);
   assert.equal(response.locked, true);
+
+  const unlockRouteId = 'c2d3e4f5-1111-4222-8333-1234567890ab';
+  response = await send({
+    type: 'localVault:requestTopFramePicker', requestId: unlockRouteId, site: 'example.com', fieldType: 'password', secure: true
+  }, childSender);
+  assert.equal(response.ok, true, 'a fresh frame request creates a valid picker route');
+  response = await send({
+    type: 'localVault:unlockFromPage', site: 'example.com', requestId: unlockRouteId,
+    masterPassword: 'correct-master-password'
+  }, topSender);
+  assert.equal(response.ok, true, 'the top-frame picker can unlock through the short-lived embedded-frame route');
+  response = await send({ type: 'localVault:getRoutedMatches', requestId: unlockRouteId }, topSender);
+  assert.equal(response.ok, true, 'routed credential labels become available immediately after inline unlock');
+  assert.equal(response.credentials.some((item) => 'password' in item), false, 'routed matching still returns labels only');
+  response = await send({
+    type: 'localVault:unlockFromPage', site: 'evil.example', requestId: unlockRouteId,
+    masterPassword: 'correct-master-password'
+  }, topSender);
+  assert.equal(response.ok, false, 'a route token cannot be used to unlock for a different site');
 
   console.log('All Local Vault background session and Basic Auth tests passed.');
 })().catch((error) => {

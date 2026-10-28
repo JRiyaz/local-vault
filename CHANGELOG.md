@@ -1,11 +1,27 @@
+# Changelog
+
+## 2.5.3
+
+- Added inline master-password unlock to the in-page picker. A successful unlock immediately loads matching credential labels without opening the extension manager.
+- Reused the existing vault decryption implementation in the extension service worker. The content script sends the master password to the background and receives only success/failure; decrypted credentials remain in trusted extension session storage.
+- Embedded-frame inline unlock requires the existing short-lived tab/frame/site route token.
+- Fixed the Basic Auth HTTP checkbox layout so its label and warning remain readable at narrow widths.
+- New Basic Auth entries default to allowing HTTP, with a prominent cleartext warning. Existing records retain their stored setting to avoid silently changing their security posture.
+- Added regression tests for correct/incorrect in-page unlock, site mismatch, embedded-frame routed unlock, Basic Auth defaults, and CSV defaults.
+
+## 2.5.2
+
+- Fixed Basic Auth over HTTP for trusted endpoints through an explicit per-entry unsafe-HTTP opt-in; defaults remain secure (disabled).
+- Added popup session resume so closing the toolbar popup does not look like the vault was locked when the background session is still active.
+- Popup now displays matching Basic Auth entries, explains when HTTP is blocked or multiple records are ambiguous, and can reload the page to retry a Basic Auth challenge after unlocking.
+- CSV export/import preserves the per-entry insecure HTTP choice (imports default to disabled unless explicitly true).
+
 ## 2.5.1
 
 - Fixed session-change notifications to reach content scripts through the active tab.
 - The popup now verifies the background session is active before showing the vault as unlocked.
 - Replaced the generic inline “unavailable” message with actionable diagnostics and a Retry button.
 - Hardened site-match filtering against malformed stored records.
-
-# Changelog
 
 ## 2.5.0
 

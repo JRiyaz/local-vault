@@ -175,8 +175,13 @@
         .lv-action.secondary:hover { background:#f2f6ff; }
         .lv-note { color:#5f6f86;font-size:12px;padding:7px 1px;overflow-wrap:anywhere; }
         .lv-lock { color:#8f321e;background:#fff5f2;border:1px solid #f4d5ce;border-radius:9px;padding:9px;font-size:12px; }
+        .lv-unlock-form { display:grid;gap:8px;margin-top:9px; }
+        .lv-unlock-label { display:block;color:#34445d;font-size:11px;font-weight:750; }
+        .lv-master-password { display:block;width:100%;min-width:0;box-sizing:border-box;padding:10px 11px;border:1px solid #cfd8e6;border-radius:9px;background:#fff;color:#172842;font:13px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;outline-offset:2px; }
+        .lv-master-password:focus { border-color:#2563eb;outline:2px solid rgba(37,99,235,.17); }
+        .lv-unlock-error { color:#b42318;font-size:11px;overflow-wrap:anywhere; }
         .lv-foot { margin-top:9px;color:#718096;font-size:10px; }
-        @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
+        @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-unlock-label {color:#dbe5f2;} .lv-master-password {background:#202c3b;color:#e7edf7;border-color:#3a4b61;} .lv-unlock-error {color:#ff9f95;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
       `;
       panel = document.createElement('div');
       panel.className = 'lv-panel';
@@ -334,19 +339,88 @@
     panel.append(button);
   }
 
-  function askToUnlock(field, candidate) {
-    panel.replaceChildren(makeHeader(SITE));
-    panel.append(makeElement('div', 'lv-lock', 'Your vault is locked. Unlock it in Local Vault to use saved credentials.'));
-    const button = makeElement('button', 'lv-action', 'Unlock Local Vault');
-    button.type = 'button';
-    button.addEventListener('click', () => {
-      clearPanel();
-      chrome.runtime.sendMessage({ type: 'localVault:openManager' });
+  function renderInlineUnlock({ site = SITE, field = null, candidate = null, requestId = null, onUnlocked } = {}) {
+    panel.replaceChildren(makeHeader(site));
+    panel.append(makeElement('div', 'lv-note', 'Your vault is locked. Enter your master password here to view saved logins for this site.'));
+
+    const form = makeElement('form', 'lv-unlock-form');
+    const label = makeElement('label', 'lv-unlock-label', 'Master password');
+    const passwordInput = makeElement('input', 'lv-master-password');
+    passwordInput.type = 'password';
+    passwordInput.autocomplete = 'off';
+    passwordInput.name = 'local-vault-master-password';
+    passwordInput.maxLength = 1024;
+    passwordInput.required = true;
+    passwordInput.spellcheck = false;
+    passwordInput.setAttribute('aria-label', 'Local Vault master password');
+    label.htmlFor = 'lv-master-password';
+    passwordInput.id = 'lv-master-password';
+
+    const submit = makeElement('button', 'lv-action', 'Unlock & show logins');
+    submit.type = 'submit';
+    const error = makeElement('div', 'lv-unlock-error');
+    error.setAttribute('role', 'status');
+    error.setAttribute('aria-live', 'polite');
+    form.append(label, passwordInput, submit, error);
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      let masterPassword = passwordInput.value;
+      if (!masterPassword) return;
+      passwordInput.value = '';
+      submit.disabled = true;
+      submit.textContent = 'Unlocking…';
+      error.textContent = '';
+      let response;
+      try {
+        const request = { type: 'localVault:unlockFromPage', masterPassword, site };
+        if (requestId) request.requestId = requestId;
+        response = await chrome.runtime.sendMessage(request);
+      } catch {
+        response = null;
+      } finally {
+        // Do not keep the password in the DOM or local closure after the request.
+        masterPassword = '';
+        passwordInput.value = '';
+      }
+      if (!response?.ok) {
+        error.textContent = response?.reason === 'unlock-failed'
+          ? 'Master password is incorrect, or the vault data could not be verified.'
+          : response?.reason === 'route-expired'
+            ? 'This login request expired. Focus the login field and try again.'
+            : 'Could not unlock the vault. Check the extension and try again.';
+        submit.disabled = false;
+        submit.textContent = 'Unlock & show logins';
+        passwordInput.focus();
+        return;
+      }
+      submit.textContent = 'Vault unlocked';
+      error.textContent = 'Loading saved logins…';
+      try {
+        await onUnlocked?.();
+      } catch {
+        error.textContent = 'Vault unlocked, but credentials could not be loaded. Try focusing the login field again.';
+        submit.disabled = false;
+        submit.textContent = 'Retry';
+      }
     });
-    panel.append(button);
-    if (candidate) addSaveButton(field, candidate);
-    panel.append(makeElement('div', 'lv-foot', 'The master password is entered only in the extension manager.'));
+
+    panel.append(form);
+    if (candidate && field) addSaveButton(field, candidate);
+    panel.append(makeElement('div', 'lv-foot', 'Your master password is sent only to Local Vault’s extension background and is not returned to this website.'));
     placePanel(field);
+    passwordInput.focus({ preventScroll: true });
+  }
+
+  function askToUnlock(field, candidate) {
+    renderInlineUnlock({
+      site: SITE,
+      field,
+      candidate,
+      onUnlocked: async () => {
+        if (field?.isConnected) await inspectField(field);
+      }
+    });
   }
 
   function showNoMatches(field, candidate) {
@@ -534,15 +608,14 @@
     if (activeTopPickerRequestId !== requestId) return;
 
     if (!response?.ok && response?.locked) {
-      panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-lock', 'Your vault is locked. Unlock it to use saved credentials.'));
-      const unlock = makeElement('button', 'lv-action', 'Unlock Local Vault');
-      unlock.type = 'button';
-      unlock.addEventListener('click', () => {
-        clearPanel();
-        chrome.runtime.sendMessage({ type: 'localVault:openManager' });
+      renderInlineUnlock({
+        site,
+        requestId,
+        onUnlocked: async () => {
+          if (activeTopPickerRequestId === requestId) await showTopFramePicker(message);
+        }
       });
-      panel.append(unlock, makeElement('div', 'lv-foot', 'The master password is entered only in the extension manager.'));
-      placePanel(null);
+      if (message.hasCandidate === true) addRoutedSaveButton(site, requestId);
       return;
     }
     if (!response?.ok) {

@@ -34,6 +34,7 @@
     </section>
 
     <section id="unlockedState" class="hidden">
+      <div id="sessionResumedNotice" class="notice hidden">Vault is already unlocked for autofill in this browser session. If a native Basic Auth dialog appeared while the vault was locked, use “Retry Basic Auth on this page” below. Adding or editing saved entries still requires opening the manager.</div>
       <div class="site-line">
         <div><div class="eyebrow">CURRENT SITE</div><div id="siteName" class="current-site">—</div></div>
         <button id="btnLock" class="text-button" type="button">Lock</button>
@@ -57,6 +58,7 @@
         <input id="credentialUsername" autocomplete="username" placeholder="Username, email, or mobile">
         <label class="field-label" for="credentialAuthType">Login type</label>
         <select id="credentialAuthType"><option value="form">Website form</option><option value="basic">HTTP Basic Auth</option></select>
+        <div id="popupInsecureBasicField" class="popup-warning hidden"><label class="checkbox-line"><input id="credentialAllowInsecureHttpBasicAuth" type="checkbox"><span><strong>Allow Basic Auth over unencrypted HTTP</strong><br><span class="muted">WARNING: HTTP sends credentials without encryption. Enabled by default for new Basic Auth entries; use only on a trusted, isolated LAN/test service.</span></span></label></div>
         <label class="field-label" for="credentialPassword">Password</label>
         <div class="password-row"><input id="credentialPassword" type="password" autocomplete="new-password" required><button id="btnGenerate" class="text-button" type="button">Generate</button></div>
         <label class="field-label" for="credentialNotes">Notes (optional)</label>

@@ -1,4 +1,4 @@
-# Local Vault 2.5.1
+# Local Vault 2.5.2
 
 Local Vault is an offline-first Chromium browser extension for password storage and autofill. It stores an encrypted vault in the browser profile, keeps separate records for multiple accounts at the same hostname/IP:port, and offers an in-page credential picker so the toolbar icon does not need to be visible.
 
@@ -13,7 +13,7 @@ Local Vault is an offline-first Chromium browser extension for password storage 
 
 Version 2.5.0 replaces the previous Popover API approach after it failed to display reliably over the reported login dialog. The picker is now mounted inside the closest visible HTML dialog/modal containing the focused login field and positioned relative to that container. When a form is in an embedded frame and the top document renders the picker, Local Vault searches the top document for its visible dialog and mounts inside it; when no dialog is found, it uses a viewport-level overlay. This matches the field-adjacent, page-injected approach used by established password managers more closely than a centered extension popup.
 
-The picker UI is kept in a closed shadow root, and the extension background remains responsible for credential lookup and per-entry password release. For embedded frames, the top-level document receives account labels only; after a deliberate selection, the background relays the selected credential directly to the originating frame. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.
+The picker UI, including the inline master-password unlock form, is kept in a closed shadow root. The extension background verifies the master password and remains responsible for credential lookup and per-entry password release. For embedded frames, the top-level document receives account labels only; after a deliberate selection, the background relays the selected credential directly to the originating frame. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.
 
 ## Hide the toolbar icon and use autofill
 
@@ -36,14 +36,28 @@ HTTP Basic Auth uses a browser-owned authentication dialog, not an HTML form, so
 
 1. Open the password manager and add a record for the exact hostname/IP and port.
 2. Choose **HTTP Basic Auth (browser dialog)** as the login type and save it.
-3. Unlock Local Vault. When an HTTPS Basic Auth challenge appears, the extension automatically answers it only if exactly one Basic Auth record matches that exact hostname/IP:port. It never sends Basic Auth credentials automatically over cleartext HTTP.
-4. If no record matches, multiple records match, the vault is locked, or the saved password is rejected, the extension does not keep retrying credentials; the browser can show its native dialog.
+3. Unlock Local Vault. When a Basic Auth challenge appears, the extension automatically answers it only if exactly one Basic Auth record matches that exact hostname/IP:port and the vault is unlocked.
+4. For HTTP (not HTTPS), new Basic Auth entries have **Allow Basic Auth over unencrypted HTTP** enabled by default to support trusted local endpoints. The editor shows a warning because Basic Auth over HTTP is not secure: credentials can be observed on the network. Leave it disabled for public or untrusted networks. Existing entries retain their saved setting.
+5. If the vault was locked when the native browser dialog first appeared, unlock Local Vault and then use **Retry Basic Auth on this page** in the popup (or close the auth dialog and refresh). The browser-owned dialog cannot host an extension picker. If multiple entries match the same host:port, the extension will not guess between them.
 
 This is an explicit per-record choice because Basic Auth credentials may be released to a request without a visible HTML field or credential picker. Basic Auth support requires a recent Chromium browser with Manifest V3 `webRequestAuthProvider` support (Chrome 108+).
 
 ## 2.5.1: active-tab session refresh
 
 When the toolbar popup unlocks or locks the vault, it now sends `localVault:sessionChanged` to the active tab using `chrome.tabs.sendMessage`, rather than `chrome.runtime.sendMessage` (which targets extension contexts and does not reliably notify page content scripts). The popup verifies that the background worker accepted and can read the unlocked session before displaying the unlocked state. If inline matching fails, the picker now reports a useful reason and includes a Retry action instead of only saying “unavailable on this page.”
+
+
+## 2.5.2: Basic Auth over explicit HTTP opt-in and popup session resume
+
+The toolbar popup now checks the background's temporary unlocked session when it opens. If native authentication UI closed the popup, reopening it should display a resumed, unlocked view rather than demanding the master password again. This does not persist the master password; the session remains in `chrome.storage.session` and is cleared by locking, extension reload/update, browser restart, or idle timeout. Only a selected credential is released to the popup when needed.
+
+New HTTP Basic Auth entries default to **Allow Basic Auth over unencrypted HTTP** enabled, as requested for trusted local endpoints. The editor clearly warns that credentials are sent without transport encryption. Existing entries preserve their saved setting; use caution and leave the option disabled on public or untrusted networks. HTTPS entries do not need this checkbox. CSV exports include the setting; CSV imports respect an explicit true/false value and otherwise use the Basic Auth default.
+
+## 2.5.3: inline unlock and Basic Auth editor defaults
+
+When the inline picker detects a locked vault, users can enter their master password directly in the closed-shadow UI on the page. The content script sends the password only to the extension background, which verifies it through the same vault decryption logic used by the manager. The background returns a boolean result only and stores the decrypted credentials in extension session storage; the page does not receive the vault payload. For embedded login frames, inline unlock is accepted only through a short-lived route bound to the tab and the exact site requested by that frame. Once unlock succeeds, the picker immediately displays matching account labels.
+
+Fixed the Basic Auth permission checkbox layout so the checkbox and its explanatory text remain together at narrow widths. New Basic Auth entries default to allow unencrypted HTTP, with a prominent warning. Existing records keep their saved value rather than silently enabling plaintext credential transmission during upgrade.
 
 ## Security and limitations
 
@@ -61,11 +75,13 @@ When the toolbar popup unlocks or locks the vault, it now sends `localVault:sess
 
 ## Tests
 
-Run the core and background tests with Node.js:
+Run the core, background, in-page unlock integration, and UI regression tests with Node.js:
 
 ```sh
 node tests/core.test.cjs
 node tests/background.test.cjs
+node tests/inline-unlock.integration.test.cjs
 node tests/picker-modal-mount.test.cjs
+node tests/session-notification.test.cjs
 ```
 

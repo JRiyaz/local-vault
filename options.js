@@ -197,7 +197,7 @@
       const user = document.createElement('div');
       user.className = 'credential-user';
       user.textContent = credential.authType === 'basic'
-        ? `${credential.username || 'No username'} · HTTP Basic Auth`
+        ? `${credential.username || 'No username'} · HTTP Basic Auth${credential.allowInsecureHttpBasicAuth ? ' · HTTP allowed (unsafe)' : ''}`
         : (credential.username || 'No username');
       const note = document.createElement('div');
       note.className = 'credential-note';
@@ -259,6 +259,8 @@
     $('fieldUsername').value = suggestion?.username ?? existing?.username ?? '';
     $('fieldPassword').value = suggestion?.password ?? existing?.password ?? '';
     $('fieldAuthType').value = suggestion?.authType || existing?.authType || 'form';
+    $('fieldAllowInsecureHttpBasicAuth').checked = (suggestion?.allowInsecureHttpBasicAuth ?? existing?.allowInsecureHttpBasicAuth ?? ($('fieldAuthType').value === 'basic')) === true;
+    $('insecureBasicAuthField').classList.toggle('hidden', $('fieldAuthType').value !== 'basic');
     $('fieldPassword').type = 'password';
     $('btnTogglePassword').textContent = 'Show';
     $('fieldNotes').value = existing?.notes || '';
@@ -283,7 +285,8 @@
         username: $('fieldUsername').value,
         password: $('fieldPassword').value,
         notes: $('fieldNotes').value,
-        authType: $('fieldAuthType').value
+        authType: $('fieldAuthType').value,
+        allowInsecureHttpBasicAuth: $('fieldAllowInsecureHttpBasicAuth').checked
       });
       if (oldEntry) {
         const index = vault.credentials.findIndex((item) => item.id === oldEntry.id);
@@ -433,6 +436,15 @@
   $('setupForm').addEventListener('submit', setupVault);
   $('unlockForm').addEventListener('submit', unlockVault);
   $('btnAdd').addEventListener('click', () => openCredentialDialog());
+  $('fieldAuthType').addEventListener('change', () => {
+    const isBasic = $('fieldAuthType').value === 'basic';
+    $('insecureBasicAuthField').classList.toggle('hidden', !isBasic);
+    // New Basic Auth entries default to HTTP-compatible for the user's trusted LAN/test use case.
+    // Existing records retain their saved choice unless the login type is changed manually.
+    if (isBasic) $('fieldAllowInsecureHttpBasicAuth').checked = true;
+    else $('fieldAllowInsecureHttpBasicAuth').checked = false;
+  });
+
   $('btnImport').addEventListener('click', () => $('csvFileInput').click());
   $('btnExport').addEventListener('click', exportCsv);
   $('btnExport2').addEventListener('click', exportCsv);

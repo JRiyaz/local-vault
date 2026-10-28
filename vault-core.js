@@ -202,6 +202,7 @@
       password: String(fields.password ?? ''),
       notes: String(fields.notes ?? ''),
       authType: fields.authType === 'basic' ? 'basic' : 'form',
+      allowInsecureHttpBasicAuth: fields.authType === 'basic' && fields.allowInsecureHttpBasicAuth !== false,
       createdAt: fields.createdAt || now,
       updatedAt: now
     };
@@ -213,7 +214,7 @@
   }
 
   function exportCsv(credentials) {
-    const headers = ['title', 'site', 'username', 'password', 'notes', 'authType', 'createdAt', 'updatedAt'];
+    const headers = ['title', 'site', 'username', 'password', 'notes', 'authType', 'allowInsecureHttpBasicAuth', 'createdAt', 'updatedAt'];
     const rows = credentials.map((credential) => headers.map((key) => csvEscape(credential[key])).join(','));
     return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
   }
@@ -265,6 +266,7 @@
     const titleIndex = findIndex(['title', 'name', 'label']);
     const notesIndex = findIndex(['notes', 'note', 'comments', 'comment']);
     const authTypeIndex = findIndex(['authtype', 'logintype', 'type']);
+    const insecureBasicIndex = findIndex(['allowinsecurehttpbasicauth', 'allowhttpbasicauth', 'insecurebasicauth']);
     if (siteIndex < 0 || usernameIndex < 0 || passwordIndex < 0) {
       throw new Error('CSV headers must include a site/domain/URL, username, and password column.');
     }
@@ -286,7 +288,11 @@
           password,
           title: cell(titleIndex),
           notes: cell(notesIndex),
-          authType: cell(authTypeIndex).toLowerCase().includes('basic') ? 'basic' : 'form'
+          authType: cell(authTypeIndex).toLowerCase().includes('basic') ? 'basic' : 'form',
+          allowInsecureHttpBasicAuth: (() => {
+            if (insecureBasicIndex < 0 || cell(insecureBasicIndex).trim() === '') return undefined;
+            return ['true', '1', 'yes', 'on'].includes(cell(insecureBasicIndex).trim().toLowerCase());
+          })()
         }));
       } catch (error) {
         errors.push(`Row ${index + 2}: ${error.message}`);
@@ -315,9 +321,13 @@
     return byte[0] % limit;
   }
 
-  window.VaultCore = {
+  const api = {
     STORAGE_KEY, normalizeSite, hasVault, createVault, unlockVault, saveVault,
     changeMasterPassword, validateMasterPassword, makeCredential, exportCsv,
     parseCsv, generatePassword, restrictStorageAccess, createId
   };
+  // Options pages use window.VaultCore; the MV3 service worker imports this file and
+  // accesses the same API through globalThis.VaultCore.
+  if (typeof window !== 'undefined') window.VaultCore = api;
+  if (typeof globalThis !== 'undefined') globalThis.VaultCore = api;
 })();

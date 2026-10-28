@@ -2,6 +2,9 @@
    only a clicked credential is returned to that isolated context, scoped to the exact origin. */
 'use strict';
 
+// Reuse the same authenticated vault decryption code used by the extension manager.
+if (typeof importScripts === 'function') importScripts('vault-core.js');
+
 const SESSION_KEY = 'localVaultUnlockedSession';
 const CAPTURES_KEY = 'localVaultPendingCaptures';
 const SELECTED_CAPTURE_KEY = 'localVaultSelectedCapture';
@@ -113,6 +116,59 @@ async function getPendingCaptures() {
 async function handleMessage(message, sender) {
   if (!message || typeof message.type !== 'string') return { ok: false };
 
+  if (message.type === 'localVault:unlockFromPage') {
+    const pageUrl = parseWebUrl(sender?.url);
+    const requestedSite = String(message.site || '').toLowerCase();
+    const masterPassword = typeof message.masterPassword === 'string' ? message.masterPassword : '';
+    if (!pageUrl || !sender?.tab || !Number.isInteger(sender.tab.id) || !Number.isInteger(sender.frameId)) {
+      return { ok: false, reason: 'not-authorized' };
+    }
+    if (!requestedSite || !masterPassword || masterPassword.length > 1024) {
+      return { ok: false, reason: 'invalid-request' };
+    }
+
+    // A direct page can unlock only for its own exact hostname:port. When the
+    // picker is rendered in the top frame for an embedded login, require the
+    // short-lived route token previously issued for that exact child frame.
+    if (message.requestId) {
+      if (sender.frameId !== 0) return { ok: false, reason: 'not-authorized' };
+      const route = await getAuthorizedFrameRoute(String(message.requestId), sender, 0);
+      if (!route || route.kind !== 'picker' || route.site !== requestedSite) {
+        return { ok: false, reason: 'route-expired' };
+      }
+    } else if (requestedSite !== pageUrl.host.toLowerCase()) {
+      return { ok: false, reason: 'site-mismatch' };
+    }
+
+    if (typeof VaultCore === 'undefined' || typeof VaultCore.unlockVault !== 'function') {
+      return { ok: false, reason: 'vault-core-unavailable' };
+    }
+    let payload;
+    try {
+      payload = await VaultCore.unlockVault(masterPassword);
+    } catch {
+      // Avoid exposing whether a password mismatch or an invalid envelope caused failure.
+      return { ok: false, reason: 'unlock-failed' };
+    }
+    if (!chrome.storage.session || !Array.isArray(payload?.credentials)) {
+      return { ok: false, reason: 'session-storage-unavailable' };
+    }
+    const safeCredentials = payload.credentials
+      .filter((item) => item && typeof item.site === 'string' && typeof item.password === 'string')
+      .map((item) => ({
+        id: String(item.id || ''),
+        site: String(item.site || '').toLowerCase(),
+        title: String(item.title || ''),
+        username: String(item.username || ''),
+        password: String(item.password || ''),
+        authType: item.authType === 'basic' ? 'basic' : 'form',
+        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true
+      }));
+    await chrome.storage.session.set({ [SESSION_KEY]: { credentials: safeCredentials, lastActivityAt: Date.now() } });
+    // Only a boolean success leaves the background; decrypted credentials stay here.
+    return { ok: true, unlocked: true };
+  }
+
   if (message.type === 'localVault:setSession') {
     if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
     if (!chrome.storage.session) return { ok: false, reason: 'session-storage-unavailable' };
@@ -124,7 +180,8 @@ async function handleMessage(message, sender) {
         title: String(item.title || ''),
         username: String(item.username || ''),
         password: String(item.password || ''),
-        authType: item.authType === 'basic' ? 'basic' : 'form'
+        authType: item.authType === 'basic' ? 'basic' : 'form',
+        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true
       }));
     await chrome.storage.session.set({ [SESSION_KEY]: { credentials: safeCredentials, lastActivityAt: Date.now() } });
     return { ok: true };
@@ -140,6 +197,36 @@ async function handleMessage(message, sender) {
     if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
     const session = await getActiveSession();
     return { ok: Boolean(session) };
+  }
+
+  // The toolbar popup is short-lived and closes when browser-native auth UI takes focus.
+  // Let trusted extension pages resume an existing unlocked session without saving the master password.
+  if (message.type === 'localVault:getSessionStatus') {
+    if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized', unlocked: false, credentials: [] };
+    const session = await getActiveSession();
+    if (!session) return { ok: true, unlocked: false, credentials: [] };
+    const site = String(message.site || '').toLowerCase();
+    const credentials = session.credentials
+      .filter((item) => item && site && item.site === site)
+      .map((item) => ({
+        id: item.id, site: item.site, title: item.title, username: item.username,
+        authType: item.authType === 'basic' ? 'basic' : 'form',
+        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true,
+        updatedAt: item.updatedAt || ''
+      }));
+    return { ok: true, unlocked: true, credentials, lastActivityAt: session.lastActivityAt };
+  }
+
+  // Release only one explicitly selected credential to the trusted toolbar popup.
+  if (message.type === 'localVault:getSessionCredentialForExtension') {
+    if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
+    const site = String(message.site || '').toLowerCase();
+    const credentialId = String(message.credentialId || '');
+    const session = await getActiveSession();
+    if (!session) return { ok: false, reason: 'locked' };
+    const credential = session.credentials.find((item) => item.id === credentialId && item.site === site);
+    if (!credential) return { ok: false, reason: 'credential-not-found' };
+    return { ok: true, credential: { ...credential } };
   }
 
   if (message.type === 'localVault:requestTopFramePicker') {
@@ -428,13 +515,15 @@ async function respondToBasicAuth(details, callback) {
       return;
     }
     const url = parseWebUrl(details.url);
-    // Never release Basic Auth credentials over cleartext HTTP.
-    if (!url || url.protocol !== 'https:') { callback({}); return; }
+    if (!url) { callback({}); return; }
     const session = await getActiveSession();
     if (!session) { callback({}); return; }
     const matches = session.credentials.filter((item) => item.authType === 'basic' && item.site === url.host.toLowerCase());
     // Never guess between multiple Basic Auth entries for the same origin.
     if (matches.length !== 1) { callback({}); return; }
+    // Basic Auth over HTTP is plaintext on the wire. New Basic Auth records default to
+    // enabled per the user's preference; any saved record with this flag false stays blocked.
+    if (url.protocol === 'http:' && matches[0].allowInsecureHttpBasicAuth !== true) { callback({}); return; }
     if (requestId) authAttempts.set(requestId, now);
     callback({ authCredentials: { username: matches[0].username, password: matches[0].password } });
   } catch (error) {

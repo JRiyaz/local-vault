@@ -52,7 +52,7 @@ const Vault = window.VaultCore;
   assert.equal(reread.credentials.length, 2);
   assert.equal(reread.credentials.find((item) => item.id === credential.id).password, credential.password);
 
-  const basicCredential = Vault.makeCredential({ site: 'example.com:8080', title: 'Native Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic' });
+  const basicCredential = Vault.makeCredential({ site: 'example.com:8080', title: 'Native Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic', allowInsecureHttpBasicAuth: true });
   reread.credentials.push(basicCredential);
   await Vault.saveVault('a-long-test-master-password', reread);
 
@@ -64,6 +64,14 @@ const Vault = window.VaultCore;
   assert.equal(csvImportedCredential.password, credential.password);
   assert.equal(csvImportedCredential.notes, credential.notes);
   assert.equal(parsed.credentials.find((item) => item.title === 'Native Basic').authType, 'basic', 'CSV export/import must preserve HTTP Basic Auth login type');
+  assert.equal(parsed.credentials.find((item) => item.title === 'Native Basic').allowInsecureHttpBasicAuth, true, 'CSV export/import must preserve explicit insecure-HTTP opt-in');
+  const basicCsvWithoutHttpFlag = Vault.parseCsv('title,site,username,password,authType\nOld lab,http://lab.example:8080,lab-user,lab-secret,basic');
+  assert.equal(basicCsvWithoutHttpFlag.credentials[0].allowInsecureHttpBasicAuth, true, 'Basic Auth CSV rows without an HTTP flag use the new Basic Auth default');
+  const basicCsvExplicitlyDisabled = Vault.parseCsv('title,site,username,password,authType,allowInsecureHttpBasicAuth\nSafe lab,lab.example:8080,lab-user,lab-secret,basic,false');
+  assert.equal(basicCsvExplicitlyDisabled.credentials[0].allowInsecureHttpBasicAuth, false, 'CSV may explicitly keep HTTP Basic Auth disabled');
+  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x' }).allowInsecureHttpBasicAuth, false, 'form logins never enable the Basic Auth HTTP setting');
+  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic' }).allowInsecureHttpBasicAuth, true, 'new Basic Auth entries default to HTTP enabled as requested');
+  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic', allowInsecureHttpBasicAuth: false }).allowInsecureHttpBasicAuth, false, 'an explicit user opt-out is respected');
 
   await Vault.changeMasterPassword('a-long-test-master-password', 'another-strong-master-password', reread);
   await assert.rejects(() => Vault.unlockVault('a-long-test-master-password'), /Unable to unlock/);
