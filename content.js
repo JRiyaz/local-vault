@@ -417,7 +417,19 @@
       return;
     }
     if (!response?.ok) {
-      panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'Local Vault is unavailable on this page.'));
+      let detail = 'Local Vault could not reach its background service. Try unlocking the vault again; if the extension was just reloaded, refresh this page.';
+      if (response?.reason === 'site-mismatch') {
+        detail = 'This frame’s hostname does not match the requested site. Use the toolbar picker for this frame or open the login directly.';
+      } else if (response?.reason === 'unsupported-page') {
+        detail = 'This frame is not a regular HTTP or HTTPS page, so inline autofill is unavailable here.';
+      } else if (response?.reason === 'internal-error') {
+        detail = 'Local Vault’s background service returned an error. Lock and unlock the vault, then try again.';
+      }
+      panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', detail));
+      const retry = makeElement('button', 'lv-action secondary', 'Retry');
+      retry.type = 'button';
+      retry.addEventListener('click', () => inspectField(field).catch(() => clearPanel()));
+      panel.append(retry);
       if (candidate) addSaveButton(field, candidate);
       placePanel(field);
       return;

@@ -20,11 +20,38 @@
   }
 
   async function publishSessionVault() {
-    if (!vault) return;
+    if (!vault) throw new Error('Unlock the vault before enabling autofill.');
+    let published;
     try {
-      await chrome.runtime.sendMessage({ type: 'localVault:setSession', credentials: vault.credentials });
-      await chrome.runtime.sendMessage({ type: 'localVault:sessionChanged' });
-    } catch { /* Inline autofill remains unavailable until the manager unlocks again. */ }
+      published = await chrome.runtime.sendMessage({
+        type: 'localVault:setSession', credentials: vault.credentials
+      });
+    } catch {
+      throw new Error('Local Vault could not connect to its background service. Reload the extension and try again.');
+    }
+    if (!published?.ok) {
+      throw new Error(`Local Vault could not activate autofill (${published?.reason || 'background-service-error'}).`);
+    }
+    let verified;
+    try {
+      verified = await chrome.runtime.sendMessage({ type: 'localVault:touchSession' });
+    } catch {
+      throw new Error('Local Vault saved the vault, but could not verify the autofill session. Reload the extension and try again.');
+    }
+    if (!verified?.ok) {
+      throw new Error('The autofill session is not active. Please unlock the vault again.');
+    }
+
+    // runtime.sendMessage targets extension contexts, not the active tab's content scripts.
+    // Use tabs.sendMessage so an open inline picker refreshes as soon as the session changes.
+    if (activeTab?.id) {
+      try {
+        await chrome.tabs.sendMessage(activeTab.id, { type: 'localVault:sessionChanged' });
+      } catch {
+        // No content script may be injected yet (for example on a newly opened tab).
+        // The next field focus will request matches normally.
+      }
+    }
   }
 
   async function clearSessionVault() {
@@ -136,6 +163,8 @@
       renderCredentials();
       showState('unlockedState');
     } catch (error) {
+      masterPassword = '';
+      vault = null;
       message('unlockMessage', error.message || 'Could not unlock the vault.');
     } finally {
       setButtonBusy(button, false);
@@ -313,6 +342,10 @@
 
   async function lock() {
     await clearSessionVault();
+    if (activeTab?.id) {
+      try { await chrome.tabs.sendMessage(activeTab.id, { type: 'localVault:sessionChanged' }); }
+      catch { /* The active page may not have a content script. */ }
+    }
     masterPassword = '';
     vault = null;
     $('masterPassword').value = '';

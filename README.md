@@ -1,4 +1,4 @@
-# Local Vault 2.5.0
+# Local Vault 2.5.1
 
 Local Vault is an offline-first Chromium browser extension for password storage and autofill. It stores an encrypted vault in the browser profile, keeps separate records for multiple accounts at the same hostname/IP:port, and offers an in-page credential picker so the toolbar icon does not need to be visible.
 
@@ -41,6 +41,10 @@ HTTP Basic Auth uses a browser-owned authentication dialog, not an HTML form, so
 
 This is an explicit per-record choice because Basic Auth credentials may be released to a request without a visible HTML field or credential picker. Basic Auth support requires a recent Chromium browser with Manifest V3 `webRequestAuthProvider` support (Chrome 108+).
 
+## 2.5.1: active-tab session refresh
+
+When the toolbar popup unlocks or locks the vault, it now sends `localVault:sessionChanged` to the active tab using `chrome.tabs.sendMessage`, rather than `chrome.runtime.sendMessage` (which targets extension contexts and does not reliably notify page content scripts). The popup verifies that the background worker accepted and can read the unlocked session before displaying the unlocked state. If inline matching fails, the picker now reports a useful reason and includes a Retry action instead of only saying “unavailable on this page.”
+
 ## Security and limitations
 
 - Persistent vault data is encrypted with AES-256-GCM. Its key is derived with PBKDF2-SHA-256.
@@ -64,3 +68,4 @@ node tests/core.test.cjs
 node tests/background.test.cjs
 node tests/picker-modal-mount.test.cjs
 ```
+

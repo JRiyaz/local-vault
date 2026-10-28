@@ -1,3 +1,10 @@
+## 2.5.1
+
+- Fixed session-change notifications to reach content scripts through the active tab.
+- The popup now verifies the background session is active before showing the vault as unlocked.
+- Replaced the generic inline “unavailable” message with actionable diagnostics and a Retry button.
+- Hardened site-match filtering against malformed stored records.
+
 # Changelog
 
 ## 2.5.0

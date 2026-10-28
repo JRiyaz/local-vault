@@ -100,7 +100,8 @@ function send(message, sender) {
 
   response = await send({ type: 'localVault:getMatches', site: 'evil.example' }, pageSender);
   assert.equal(response.ok, false, 'the requesting page cannot select a different site');
-  assert.equal(response.locked, true);
+  assert.equal(response.locked, false, 'a site mismatch is distinct from a locked vault');
+  assert.equal(response.reason, 'site-mismatch');
 
   response = await send({ type: 'localVault:setSession', credentials: data }, pageSender);
   assert.equal(response.ok, false, 'page scripts cannot populate the unlocked session');

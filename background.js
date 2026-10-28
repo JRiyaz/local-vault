@@ -257,13 +257,15 @@ async function handleMessage(message, sender) {
 
   if (message.type === 'localVault:getMatches') {
     const pageUrl = parseWebUrl(sender?.url);
-    if (!pageUrl) return { ok: false, locked: true, credentials: [] };
+    if (!pageUrl) return { ok: false, locked: false, reason: 'unsupported-page', credentials: [] };
     const requestedSite = String(message.site || '').toLowerCase();
-    if (requestedSite !== pageUrl.host.toLowerCase()) return { ok: false, locked: true, credentials: [] };
+    if (requestedSite !== pageUrl.host.toLowerCase()) {
+      return { ok: false, locked: false, reason: 'site-mismatch', credentials: [] };
+    }
     const session = await getActiveSession();
-    if (!session) return { ok: false, locked: true, credentials: [] };
+    if (!session) return { ok: false, locked: true, reason: 'locked', credentials: [] };
     const credentials = session.credentials
-      .filter((item) => item.site === requestedSite && item.authType !== 'basic')
+      .filter((item) => item && typeof item === 'object' && item.site === requestedSite && item.authType !== 'basic')
       .map((item) => ({ id: item.id, site: item.site, title: item.title, username: item.username, authType: item.authType }));
     return { ok: true, locked: false, credentials };
   }
