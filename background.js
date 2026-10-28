@@ -287,6 +287,73 @@ async function handleMessage(message, sender) {
     return { ok: true, credential: { ...credential } };
   }
 
+  // Add/edit from the toolbar popup. The popup provides the master password inline;
+  // this trusted extension-only handler decrypts, mutates, and re-encrypts the vault.
+  // It never returns passwords in its response.
+  if (message.type === 'localVault:saveCredentialFromPopup') {
+    if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
+    if (typeof VaultCore === 'undefined' || typeof VaultCore.unlockVault !== 'function' ||
+        typeof VaultCore.saveVault !== 'function' || typeof VaultCore.makeCredential !== 'function') {
+      return { ok: false, reason: 'vault-core-unavailable' };
+    }
+    const masterPassword = typeof message.masterPassword === 'string' ? message.masterPassword : '';
+    const fields = message.credential && typeof message.credential === 'object' ? message.credential : {};
+    const editingId = String(message.editingId || '');
+    if (!masterPassword || typeof fields.site !== 'string' || typeof fields.password !== 'string' ||
+        !fields.site.trim() || !fields.password || fields.password.length > 4096) {
+      return { ok: false, reason: 'invalid-request' };
+    }
+    if (String(fields.username || '').length > 1024 || String(fields.title || '').length > 160 ||
+        String(fields.notes || '').length > 10000) return { ok: false, reason: 'field-too-long' };
+
+    let payload;
+    try { payload = await VaultCore.unlockVault(masterPassword); }
+    catch { return { ok: false, reason: 'unlock-failed' }; }
+    if (!Array.isArray(payload?.credentials)) return { ok: false, reason: 'invalid-vault' };
+
+    let existing = null;
+    if (editingId) {
+      existing = payload.credentials.find((item) => item.id === editingId) || null;
+      if (!existing) return { ok: false, reason: 'credential-not-found' };
+    }
+
+    let updated;
+    try {
+      updated = VaultCore.makeCredential({
+        id: existing?.id,
+        createdAt: existing?.createdAt,
+        title: fields.title,
+        site: fields.site,
+        username: fields.username,
+        password: fields.password,
+        notes: fields.notes,
+        authType: existing?.authType || 'form',
+        autoBasicAuth: fields.autoBasicAuth === true
+      });
+    } catch (error) {
+      return { ok: false, reason: 'invalid-credential', message: String(error?.message || 'Check the credential fields.') };
+    }
+
+    if (existing) {
+      const index = payload.credentials.findIndex((item) => item.id === existing.id);
+      payload.credentials[index] = updated;
+    } else {
+      payload.credentials.unshift(updated);
+    }
+
+    try { await VaultCore.saveVault(masterPassword, payload); }
+    catch { return { ok: false, reason: 'save-failed' }; }
+    try { await activateSessionFromPayload(payload); }
+    catch { return { ok: false, reason: 'session-update-failed' }; }
+
+    const credentials = payload.credentials.filter((item) => item.site === updated.site).map((item) => ({
+      id: item.id, site: item.site, title: item.title, username: item.username,
+      authType: item.authType === 'basic' ? 'basic' : 'form',
+      autoBasicAuth: item.autoBasicAuth === true, updatedAt: item.updatedAt || ''
+    }));
+    return { ok: true, action: existing ? 'updated' : 'saved', credentialId: updated.id, site: updated.site, credentials };
+  }
+
   if (message.type === 'localVault:requestTopFramePicker') {
     const pageUrl = parseWebUrl(sender?.url);
     const requestId = String(message.requestId || '');
@@ -724,3 +791,40 @@ chrome.runtime.onStartup.addListener(async () => {
   await chrome.storage.session?.remove([CAPTURES_KEY, SELECTED_CAPTURE_KEY]);
 });
 initializeSessionStorage();
+
+
+// Optional encrypted-file mirror. File contents are always the already-encrypted
+// envelope from chrome.storage.local; the master password is never written.
+async function ensureLocalVaultOffscreen() {
+  if (!chrome.offscreen) return false;
+  const url = chrome.runtime.getURL('offscreen.html');
+  try {
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [url] });
+    if (contexts.length) return true;
+  } catch { /* Older Chromium: attempt create and handle an already-exists error. */ }
+  try {
+    await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['LOCAL_STORAGE'], justification: 'Mirror the encrypted vault envelope to a user-selected local file.' });
+    return true;
+  } catch (error) {
+    if (String(error?.message || '').toLowerCase().includes('single offscreen')) return true;
+    console.warn('Local Vault could not start file sync:', error);
+    return false;
+  }
+}
+if (chrome.storage.onChanged?.addListener) chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local' || !changes.localVaultEncrypted?.newValue) return;
+  // A newly created/replaced browser vault must never overwrite a previously
+  // selected backup automatically. The user must successfully Reload passwords
+  // or explicitly Update file to establish the mirror baseline.
+  if (!changes.localVaultEncrypted.oldValue) return;
+  (async () => {
+    const settings = await chrome.storage.local.get(['localVaultFileSyncEnabled', 'localVaultFileSyncReady']);
+    if (settings.localVaultFileSyncEnabled !== true || settings.localVaultFileSyncReady !== true) return;
+    const ready = await ensureLocalVaultOffscreen();
+    if (!ready) return;
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'localVault:writeEncryptedFile' });
+      if (result && result.ok === false && result.reason !== 'not-configured') console.warn('Local Vault encrypted file sync:', result.reason);
+    } catch (error) { console.warn('Local Vault encrypted file sync failed:', error); }
+  })();
+});

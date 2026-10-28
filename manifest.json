@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Local Vault",
-  "version": "2.6.3",
-  "description": "Offline encrypted password manager with dialog-aware inline autofill, inline save/update, one-time Basic Auth retry, and unified credentials.",
+  "version": "2.6.6",
+  "description": "Offline encrypted password manager with inline autofill, quick add/save from page, and popup editing for site credentials.",
   "minimum_chrome_version": "114",
   "permissions": [
     "activeTab",
@@ -11,7 +11,8 @@
     "storage",
     "webRequest",
     "webRequestAuthProvider",
-    "clipboardWrite"
+    "clipboardWrite",
+    "offscreen"
   ],
   "icons": {
     "16": "icons/icon16.png",

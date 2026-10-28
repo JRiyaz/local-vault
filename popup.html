@@ -38,8 +38,42 @@
         <div><div class="eyebrow">CURRENT SITE</div><div id="siteName" class="current-site">—</div></div>
         <button id="btnLock" class="text-button" type="button">Lock</button>
       </div>
+      <div class="popup-quick-actions">
+        <button id="btnSaveFromPage" class="btn btn-plain btn-small popup-mini-btn" type="button">Save from page</button>
+        <button id="btnAddLogin" class="btn btn-primary btn-small popup-mini-btn" type="button">+ Add login</button>
+      </div>
       <div id="credentialList" class="popup-credential-list"></div>
       <div id="popupMessage" class="message" role="status"></div>
+    </section>
+
+    <section id="credentialEditorState" class="popup-editor-state hidden">
+      <div class="editor-title-row">
+        <div><div class="eyebrow">CREDENTIAL</div><h2 id="popupEditorTitle">Add login</h2></div>
+        <button id="btnCancelCredentialEditorTop" class="text-button" type="button">Back</button>
+      </div>
+      <form id="popupCredentialForm" novalidate>
+        <label class="field-label" for="popupCredentialSite">Domain / IP:port *</label>
+        <input id="popupCredentialSite" type="text" required maxlength="512" placeholder="example.com or 192.168.1.20:8080">
+        <label class="field-label" for="popupCredentialTitle">Label</label>
+        <input id="popupCredentialTitle" type="text" maxlength="160" placeholder="e.g. Work account">
+        <label class="field-label" for="popupCredentialUsername">Username / email / mobile</label>
+        <input id="popupCredentialUsername" type="text" maxlength="1024" autocomplete="off" placeholder="Username, email, or mobile">
+        <div class="field-label-row"><label class="field-label" for="popupCredentialPassword">Password *</label><button id="btnPopupGeneratePassword" class="text-button compact-link" type="button">Generate strong password</button></div>
+        <input id="popupCredentialPassword" type="password" required maxlength="4096" autocomplete="new-password" placeholder="Password">
+        <label class="field-label" for="popupCredentialNotes">Notes</label>
+        <textarea id="popupCredentialNotes" maxlength="10000" rows="2" placeholder="Optional notes"></textarea>
+        <label class="checkbox-line popup-editor-checkbox"><input id="popupCredentialAutoBasicAuth" type="checkbox"><span><strong>Automatically answer Basic Auth prompts</strong></span></label>
+        <div id="popupMasterConfirmBlock" class="inline-master-confirm hidden">
+          <label class="field-label" for="popupEditorMasterPassword">Master password to encrypt changes</label>
+          <input id="popupEditorMasterPassword" type="password" autocomplete="current-password" placeholder="Enter master password">
+          <p class="muted tiny-note">Your credentials stay encrypted. The master password is checked only when you save.</p>
+        </div>
+        <p id="popupEditorMessage" class="message" role="status"></p>
+        <div class="form-actions popup-editor-actions">
+          <button id="btnCancelCredentialEditor" class="btn btn-plain btn-small" type="button">Cancel</button>
+          <button id="btnSavePopupCredential" class="btn btn-primary btn-small" type="submit">Save login</button>
+        </div>
+      </form>
     </section>
 
   </main>

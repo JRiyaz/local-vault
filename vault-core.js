@@ -210,6 +210,32 @@
     };
   }
 
+  function mergeCredentials(currentCredentials, incomingCredentials) {
+    if (!Array.isArray(currentCredentials) || !Array.isArray(incomingCredentials)) {
+      throw new Error('The browser vault or encrypted file has an invalid credential list.');
+    }
+    const merged = [...currentCredentials];
+    const keyFor = (entry) => {
+      const site = normalizeSite(entry.site).toLowerCase();
+      const username = String(entry.username ?? '').trim().toLowerCase();
+      return `${site}\u0000${username}`;
+    };
+    const keys = new Set(merged.map(keyFor));
+    let added = 0;
+    let conflicts = 0;
+    for (const entry of incomingCredentials) {
+      const key = keyFor(entry);
+      if (keys.has(key)) {
+        conflicts++;
+        continue; // The current browser credential wins for a matching site + username.
+      }
+      merged.push(makeCredential(entry));
+      keys.add(key);
+      added++;
+    }
+    return { credentials: merged, added, conflicts, incomingCount: incomingCredentials.length };
+  }
+
   function csvEscape(value) {
     const text = String(value ?? '');
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -321,8 +347,8 @@
   }
 
   const api = {
-    STORAGE_KEY, normalizeSite, hasVault, createVault, unlockVault, saveVault,
-    changeMasterPassword, validateMasterPassword, makeCredential, exportCsv,
+    STORAGE_KEY, normalizeSite, hasVault, createVault, unlockVault, saveVault, getEnvelope, decryptEnvelope,
+    changeMasterPassword, validateMasterPassword, makeCredential, mergeCredentials, exportCsv,
     parseCsv, generatePassword, restrictStorageAccess, createId
   };
   // Options pages use window.VaultCore; the MV3 service worker imports this file and

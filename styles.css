@@ -151,3 +151,8 @@ h3 { font-size: 14px; margin-bottom: 5px; }
 .field-label-row { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
 .field-label-row label { margin:0; }
 .field-label-row .btn { flex:0 0 auto; }
+
+.file-sync-row { align-items: flex-start; gap: 24px; }
+.file-sync-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; min-width: 280px; }
+.file-sync-actions .btn { white-space: nowrap; }
+@media (max-width: 760px) { .file-sync-row { flex-direction: column; } .file-sync-actions { justify-content: flex-start; min-width: 0; } }

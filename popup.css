@@ -65,3 +65,27 @@ textarea { resize: vertical; }
 .field-label-row .field-label { margin:8px 0 5px; }
 .field-label-row .text-button { white-space:nowrap; }
 .popup-basic-setting { margin:10px 0 4px; padding:10px; background:#f1f4fb; border:1px solid #dfe6f3; border-radius:9px; }
+
+/* Compact popup actions for adding, capturing, and editing site credentials. */
+.popup-quick-actions { display:flex; gap:7px; margin:0 0 10px; }
+.popup-mini-btn { flex:1; min-width:0; justify-content:center; padding:7px 8px; font-size:10px; }
+.credential-head-actions { display:flex; align-items:center; gap:8px; flex:0 0 auto; }
+.credential-edit-button { border:1px solid #dce4f3; background:#fff; color:#3654d8; border-radius:7px; padding:4px 8px; font-size:10px; font-weight:800; }
+.credential-edit-button:hover { background:#f2f5ff; }
+.popup-editor-state { padding:0 0 6px; }
+.editor-title-row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+.editor-title-row h2 { margin:3px 0 0; }
+.popup-editor-state .field-label { display:block; font-size:10px; font-weight:800; color:#4e5b70; margin:7px 0 4px; }
+.popup-editor-state input:not([type="checkbox"]), .popup-editor-state textarea { margin:0; padding:8px 9px; font-size:11px; }
+.popup-editor-state textarea { min-height:48px; }
+.popup-editor-state .field-label-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.popup-editor-state .field-label-row .field-label { margin:7px 0 4px; }
+.compact-link { font-size:10px; padding:4px 0; white-space:nowrap; }
+.popup-editor-checkbox { margin:9px 0 2px; padding:8px; background:#f0f3fa; border:1px solid #e0e6f1; border-radius:8px; }
+.inline-master-confirm { margin-top:10px; padding:9px; border:1px solid #bfd0ff; border-radius:9px; background:#eef3ff; }
+.inline-master-confirm .field-label { margin-top:0; }
+.tiny-note { font-size:10px; margin:5px 0 0; line-height:1.4; }
+.popup-editor-actions { margin-top:10px; }
+#popupEditorMessage { margin-top:6px; }
+
+.popup-body { max-height: 640px; overflow-y: auto; }

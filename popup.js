@@ -4,10 +4,16 @@
   let activeTab = null;
   let currentSite = '';
   let sessionCredentials = [];
+  let editingCredentialId = null;
+  let masterConfirmVisible = false;
 
-  const stateIds = ['setupState', 'lockedState', 'unlockedState'];
+  const stateIds = ['setupState', 'lockedState', 'unlockedState', 'credentialEditorState'];
   function showState(id) {
     stateIds.forEach((stateId) => $(stateId).classList.toggle('hidden', stateId !== id));
+    if (id === 'credentialEditorState') {
+      const main = document.querySelector('main');
+      if (main) main.scrollTop = 0;
+    }
   }
   function message(id, text, success = false) {
     const element = $(id);
@@ -125,7 +131,7 @@
     if (!siteEntries.length) {
       const empty = document.createElement('div');
       empty.className = 'no-credentials';
-      empty.textContent = 'No saved logins for this site yet. Save one from the in-page prompt after signing in, or use Manage passwords to add it.';
+      empty.textContent = 'No saved logins for this site yet. Use Save from page or Add login above to create one.';
       list.append(empty);
       return;
     }
@@ -149,11 +155,20 @@
         kind.textContent = 'Automatic Basic Auth enabled';
         identity.append(kind);
       }
+      const headActions = document.createElement('div');
+      headActions.className = 'credential-head-actions';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'credential-edit-button';
+      edit.textContent = 'Edit';
+      edit.title = 'Edit this saved login';
+      edit.addEventListener('click', () => editCredential(credential));
       const count = document.createElement('span');
       count.textContent = '●';
       count.className = 'indicator-dot';
       count.setAttribute('aria-hidden', 'true');
-      head.append(identity, count);
+      headActions.append(edit, count);
+      head.append(identity, headActions);
       item.append(head);
 
       const actions = document.createElement('div');
@@ -178,6 +193,217 @@
       item.append(actions);
       list.append(item);
     });
+  }
+
+  function showEditorMessage(text, success = false) {
+    const element = $('popupEditorMessage');
+    element.textContent = text || '';
+    element.classList.toggle('success', Boolean(text && success));
+  }
+
+  function clearCredentialEditor() {
+    $('popupCredentialForm').reset();
+    $('popupEditorMasterPassword').value = '';
+    $('popupMasterConfirmBlock').classList.add('hidden');
+    $('btnSavePopupCredential').textContent = 'Save login';
+    masterConfirmVisible = false;
+    editingCredentialId = null;
+    showEditorMessage('');
+  }
+
+  function openCredentialEditor(existing = null, candidate = null, hint = '') {
+    editingCredentialId = existing?.id || null;
+    $('popupEditorTitle').textContent = existing ? 'Edit login' : 'Add login';
+    $('popupCredentialSite').value = candidate?.site || existing?.site || currentSite;
+    $('popupCredentialTitle').value = candidate?.title || existing?.title || candidate?.site || existing?.site || currentSite;
+    $('popupCredentialUsername').value = candidate?.username || existing?.username || '';
+    $('popupCredentialPassword').value = candidate?.password || existing?.password || '';
+    $('popupCredentialNotes').value = existing?.notes || '';
+    $('popupCredentialAutoBasicAuth').checked = (existing?.autoBasicAuth === true);
+    $('btnSavePopupCredential').textContent = existing ? 'Save changes' : 'Save login';
+    $('popupEditorMasterPassword').value = '';
+    $('popupMasterConfirmBlock').classList.add('hidden');
+    masterConfirmVisible = false;
+    showEditorMessage(hint);
+    showState('credentialEditorState');
+    $('popupCredentialSite').focus();
+  }
+
+  function closeCredentialEditor() {
+    clearCredentialEditor();
+    showState('unlockedState');
+    renderCredentials();
+  }
+
+  async function editCredential(metadata) {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'localVault:getSessionCredentialForExtension',
+        credentialId: metadata.id, site: metadata.site
+      });
+      if (!response?.ok || !response.credential) {
+        throw new Error(response?.reason === 'locked' ? 'The vault session expired. Unlock it again.' : 'Could not load this saved login.');
+      }
+      openCredentialEditor(response.credential);
+    } catch (error) {
+      message('popupMessage', error.message || 'Could not open this login for editing.');
+    }
+  }
+
+  async function addLogin() {
+    if (!currentSite) {
+      message('popupMessage', 'Open a normal HTTP or HTTPS website before adding a login.');
+      return;
+    }
+    openCredentialEditor(null, { site: currentSite, title: currentSite });
+  }
+
+  async function saveFromPage(button) {
+    if (!activeTab?.id || !currentSite) {
+      message('popupMessage', 'Open a normal website before using Save from page.');
+      return;
+    }
+    setButtonBusy(button, true, 'Reading form…');
+    message('popupMessage', '');
+    try {
+      let results;
+      const captureFunction = () => {
+        const visible = (element) => Boolean(element && element.getClientRects().length &&
+          getComputedStyle(element).visibility !== 'hidden' && getComputedStyle(element).display !== 'none');
+        const hints = (element) => `${element.autocomplete || ''} ${element.name || ''} ${element.id || ''} ${element.type || ''} ${element.placeholder || ''} ${element.getAttribute('aria-label') || ''}`.toLowerCase();
+        const passwordFields = [...document.querySelectorAll('input[type="password"]')]
+          .filter((field) => visible(field) && !field.disabled && !field.readOnly);
+        passwordFields.sort((a, b) => {
+          const av = Boolean(a.value) && !/confirm|repeat|verify|retype/.test(hints(a));
+          const bv = Boolean(b.value) && !/confirm|repeat|verify|retype/.test(hints(b));
+          return Number(bv) - Number(av);
+        });
+        const passwordField = passwordFields.find((field) => field.value) || null;
+        if (!passwordField || !passwordField.value) return null;
+        const root = passwordField.closest('form') || document;
+        const candidates = [...root.querySelectorAll('input:not([type="password"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])')]
+          .filter((field) => visible(field) && !field.disabled && !field.readOnly);
+        candidates.sort((a, b) => {
+          const rank = (field) => {
+            const hint = hints(field);
+            if (/username|user.?name|login|email|identifier|account|mobile|phone/.test(hint)) return 0;
+            if (field.type === 'email' || field.type === 'tel') return 1;
+            if (field.type === 'text') return 2;
+            return 3;
+          };
+          return rank(a) - rank(b);
+        });
+        const usernameField = candidates.find((field) => field.value && /username|user.?name|login|email|identifier|account|mobile|phone/.test(hints(field))) ||
+          candidates.find((field) => field.value) || candidates[0] || null;
+        return {
+          site: location.host.toLowerCase(),
+          title: (document.title || location.hostname || location.host).slice(0, 160),
+          username: String(usernameField?.value || '').slice(0, 1024),
+          password: String(passwordField.value).slice(0, 4096)
+        };
+      };
+      try {
+        results = await chrome.scripting.executeScript({ target: { tabId: activeTab.id, allFrames: true }, func: captureFunction });
+      } catch {
+        results = await chrome.scripting.executeScript({ target: { tabId: activeTab.id }, func: captureFunction });
+      }
+      const candidate = (results || []).map((result) => result?.result).find((value) => value && value.site && value.password);
+      if (!candidate) {
+        throw new Error('No filled HTML password field was found. If this is Chrome’s native Basic Auth dialog, use Add login to enter the credentials manually.');
+      }
+
+      let existing = null;
+      let hint = 'Review the captured details, then save to add this login.';
+      const status = await chrome.runtime.sendMessage({ type: 'localVault:getSessionStatus', site: candidate.site });
+      if (status?.ok && status.unlocked && candidate.username) {
+        const matches = (status.credentials || []).filter((item) => item.site === candidate.site && item.username === candidate.username);
+        if (matches.length === 1) {
+          const found = await chrome.runtime.sendMessage({
+            type: 'localVault:getSessionCredentialForExtension', credentialId: matches[0].id, site: candidate.site
+          });
+          if (found?.ok) {
+            existing = found.credential;
+            hint = 'A saved login matches this site and username. Save changes to update its password.';
+          }
+        } else if (matches.length > 1) {
+          hint = 'Several saved logins use this site and username. This will create a separate entry unless you choose an existing login from the list.';
+        }
+      }
+      openCredentialEditor(existing, candidate, hint);
+    } catch (error) {
+      message('popupMessage', error.message || 'Could not read login fields from this page.');
+    } finally {
+      setButtonBusy(button, false);
+    }
+  }
+
+  async function saveCredentialEditor(event) {
+    event.preventDefault();
+    if (!$('popupCredentialSite').value.trim()) {
+      showEditorMessage('Enter the domain or IP:port for this login.');
+      $('popupCredentialSite').focus();
+      return;
+    }
+    if (!$('popupCredentialPassword').value) {
+      showEditorMessage('Enter a password for this login.');
+      $('popupCredentialPassword').focus();
+      return;
+    }
+    const masterBlock = $('popupMasterConfirmBlock');
+    const masterPassword = $('popupEditorMasterPassword').value;
+    if (!masterConfirmVisible) {
+      masterConfirmVisible = true;
+      masterBlock.classList.remove('hidden');
+      $('btnSavePopupCredential').textContent = editingCredentialId ? 'Confirm & save changes' : 'Confirm & save login';
+      showEditorMessage('Enter your master password to encrypt and save these changes.');
+      $('popupEditorMasterPassword').focus();
+      return;
+    }
+    if (!masterPassword) {
+      showEditorMessage('Enter your master password to save this login.');
+      $('popupEditorMasterPassword').focus();
+      return;
+    }
+    const button = $('btnSavePopupCredential');
+    setButtonBusy(button, true, 'Encrypting…');
+    showEditorMessage('');
+    try {
+      const credential = {
+        site: $('popupCredentialSite').value,
+        title: $('popupCredentialTitle').value,
+        username: $('popupCredentialUsername').value,
+        password: $('popupCredentialPassword').value,
+        notes: $('popupCredentialNotes').value,
+        autoBasicAuth: $('popupCredentialAutoBasicAuth').checked
+      };
+      const response = await chrome.runtime.sendMessage({
+        type: 'localVault:saveCredentialFromPopup',
+        masterPassword,
+        editingId: editingCredentialId || '',
+        credential
+      });
+      if (!response?.ok) {
+        if (response?.reason === 'unlock-failed') throw new Error('Master password was not accepted. Check it and try again.');
+        if (response?.reason === 'credential-not-found') throw new Error('This login no longer exists. Close the editor and reopen it.');
+        if (response?.reason === 'field-too-long') throw new Error('One or more fields exceed the allowed length.');
+        throw new Error(response?.message || 'Could not save the login. Try again.');
+      }
+      $('popupEditorMasterPassword').value = '';
+      clearCredentialEditor();
+      const status = await chrome.runtime.sendMessage({ type: 'localVault:getSessionStatus', site: currentSite });
+      sessionCredentials = status?.ok && status.unlocked && Array.isArray(status.credentials) ? status.credentials : [];
+      showState('unlockedState');
+      renderCredentials();
+      message('popupMessage', response.action === 'updated' ? 'Login updated and encrypted.' : 'Login added and encrypted.', true);
+      if (activeTab?.id) {
+        try { await chrome.tabs.sendMessage(activeTab.id, { type: 'localVault:sessionChanged' }); } catch { /* No content script may be present. */ }
+      }
+    } catch (error) {
+      showEditorMessage(error.message || 'Could not save this login.');
+      if (error.message?.includes('Master password was not accepted')) $('popupEditorMasterPassword').focus();
+    } finally {
+      setButtonBusy(button, false);
+    }
   }
 
   async function retryBasicAuth(credential, button) {
@@ -329,6 +555,15 @@
   $('btnCreateVault').addEventListener('click', openManager);
   $('unlockForm').addEventListener('submit', unlock);
   $('btnLock').addEventListener('click', lock);
+  $('btnSaveFromPage').addEventListener('click', () => saveFromPage($('btnSaveFromPage')));
+  $('btnAddLogin').addEventListener('click', addLogin);
+  $('btnCancelCredentialEditor').addEventListener('click', closeCredentialEditor);
+  $('btnCancelCredentialEditorTop').addEventListener('click', closeCredentialEditor);
+  $('popupCredentialForm').addEventListener('submit', saveCredentialEditor);
+  $('btnPopupGeneratePassword').addEventListener('click', () => {
+    $('popupCredentialPassword').value = VaultCore.generatePassword(22);
+    $('popupCredentialPassword').focus();
+  });
   document.addEventListener('DOMContentLoaded', () => {
     initialize().catch((error) => {
       showState('lockedState');

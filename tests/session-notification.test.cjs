@@ -19,9 +19,13 @@ assert.match(popup, /type:\s*'localVault:getSessionCredentialForExtension'/, 'po
 assert.match(popup, /Fill & reload/, 'popup offers a one-time selected-credential Basic Auth retry');
 assert.match(popup, /Fill credentials/, 'popup offers ordinary HTML-form autofill');
 assert.match(popup, /credential-actions-row/, 'the fill actions share one horizontal row');
-assert.doesNotMatch(popup, /btnSavePage|btnManualAdd|Save from page|Add login/, 'popup no longer exposes Save from page or Add login actions');
+assert.match(popup, /btnSaveFromPage/, 'popup restores the Save from page action');
+assert.match(popup, /btnAddLogin/, 'popup restores the Add login action');
+assert.match(popup, /credential-edit-button/, 'each matching credential exposes an Edit action');
+assert.match(popup, /popupCredentialForm/, 'the add/edit form stays inside the toolbar popup');
+assert.match(popup, /saveCredentialFromPopup/, 'popup commits add/edit through the trusted background');
 assert.match(popup, /localVault:armOneShotBasicAuth/, 'popup arms the selected credential for one request instead of separate clipboard actions');
-assert.doesNotMatch(popup, /sessionResumedNotice|Copy username|Copy password|browser-owned: use Copy/i, 'popup removes Basic Auth limitation notices and separate copy buttons');
+assert.doesNotMatch(popup, /sessionResumedNotice|Copy username|Copy password|browser-owned: use Copy/i, 'popup keeps Basic Auth flow free from limitation banners and separate copy buttons');
 assert.match(content, /message\?\.type\s*===\s*'localVault:sessionChanged'/,
   'content scripts must refresh the picker after the session changes');
 

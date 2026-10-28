@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.6.6
+- Fixed encrypted-file reload/restore for a freshly installed or empty browser vault by moving credential merging into a tested core helper. File-only credentials are now imported even when the browser vault starts empty; site + username conflicts retain the browser copy.
+- Fixed a data-loss hazard: choosing a folder that already contains `local-vault.encrypted.json` no longer overwrites the backup with the current browser vault. Existing backups are preserved until **Reload passwords** succeeds or the user explicitly selects **Update file**.
+- Added a file-sync readiness gate so automatic writes stay disabled until the file has been imported successfully or explicitly updated; sync is paused before switching a selected folder. Newly created browser vaults cannot auto-overwrite an existing backup.
+- Improved reload status to report the number of file entries, additions, conflicts, and resulting browser total; a valid empty backup is reported explicitly.
+- Added regression tests for empty-browser restore, conflict precedence, existing-file preservation, and encrypted-envelope-only writes.
+
+## 2.6.4
+- Restored compact **Save from page** and **Add login** actions in the toolbar popup.
+- Added an **Edit** button to each credential matching the active site.
+- Added an in-popup credential editor that pre-populates existing values and writes changes back to the encrypted vault.
+- Added page-form capture from the current tab, including eligible embedded frames, for one-click prefill of the add/update form.
+- Master password is requested inline only when the user confirms a save; the popup never stores it beyond the current operation.
+
+# Changelog
+
 ## 2.6.3
 
 - Reduced the master-password minimum to 4 characters; any characters are accepted, with no letters-only restriction.
@@ -84,3 +100,10 @@
 - Prevents repeating the same Basic Auth credentials in a challenge loop, and does not guess if several matching Basic Auth records exist.
 - Extended CSV import/export to preserve the credential login type.
 - Expanded background tests for site isolation, temporary capture handling, Basic Auth matching, and HTTP safety.
+
+
+## 2.6.5
+- Added optional encrypted file mirror in a user-selected folder.
+- Added Reload passwords (merge file-only entries; existing browser entries win conflicts) and Update file actions.
+- Automatically mirrors encrypted vault-envelope changes to the selected file when filesystem permission remains granted.
+- Master password is never stored in the file or file-sync settings.

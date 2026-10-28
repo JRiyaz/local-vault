@@ -67,3 +67,17 @@ node tests/picker-modal-mount.test.cjs
 node tests/session-notification.test.cjs
 ```
 
+
+
+## Toolbar popup quick actions (2.6.4)
+
+The toolbar popup includes compact **Save from page** and **Add login** buttons. Each saved login for the active hostname and port has an **Edit** button. Add/edit stays inside the popup; after you submit the form, Local Vault asks for the master password inline to decrypt and re-encrypt the vault. The master password is not persisted by this flow.
+
+**Save from page** reads filled HTML password fields from eligible frames in the active tab after an explicit user click. It cannot read a browser-owned HTTP Basic Auth dialog; use **Add login** to create Basic Auth credentials manually.
+
+
+## Optional encrypted local-file mirror (2.6.6)
+
+Open Manage Vault → Encrypted file sync → Choose folder. Chromium asks you to choose the folder; extensions cannot safely accept an arbitrary typed Windows/Linux path and access it without the browser's permission picker. Local Vault creates `local-vault.encrypted.json` in that folder. The file contains the existing AES-GCM encrypted vault envelope only; the master password is never stored in the file.
+
+When you choose a folder, Local Vault first checks whether `local-vault.encrypted.json` already exists. If it exists, the file is preserved: click **Reload passwords** to merge file-only entries into the browser vault, or explicitly click **Update file** to replace the file with the current browser vault. Merely selecting a folder never overwrites an existing backup. After a successful reload or explicit update, future vault changes automatically mirror the encrypted envelope. Existing browser entries win conflicts (site + username); entries found only in the file are added. Reload reports the file entry count, entries added, conflicts retained from the browser, and resulting browser total. If permission expires, choose the folder again. Keep the file private and make separate backups if needed.

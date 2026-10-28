@@ -45,15 +45,32 @@ const chromeStub = {
   webRequest: { onAuthRequired: { addListener(callback, filter, extra) { authListener = callback; } } }
 };
 
+let persistedVault = { version: 1, credentials: [
+  { id: 'page-unlock-1', site: 'example.com', title: 'Inline Work', username: 'inline-user', password: 'inline-secret', notes: '', authType: 'form', autoBasicAuth: false, createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'page-unlock-basic', site: 'example.com', title: 'Basic', username: 'basic-user', password: 'basic-secret', notes: '', authType: 'basic', autoBasicAuth: true, createdAt: '2026-01-01T00:00:00.000Z' }
+] };
+let generatedCredentialId = 0;
 const context = {
   chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number, crypto: require('node:crypto'),
   VaultCore: {
     async unlockVault(password) {
       if (password !== 'correct-master-password') throw new Error('Unable to unlock');
-      return { version: 1, credentials: [
-        { id: 'page-unlock-1', site: 'example.com', title: 'Inline Work', username: 'inline-user', password: 'inline-secret', authType: 'form' },
-        { id: 'page-unlock-basic', site: 'example.com', title: 'Basic', username: 'basic-user', password: 'basic-secret', authType: 'basic', allowInsecureHttpBasicAuth: true }
-      ] };
+      return JSON.parse(JSON.stringify(persistedVault));
+    },
+    makeCredential(fields) {
+      const site = String(fields.site || '').toLowerCase();
+      if (!site || !String(fields.password || '')) throw new Error('Invalid credential');
+      return {
+        id: fields.id || `popup-created-${++generatedCredentialId}`, site,
+        title: String(fields.title || ''), username: String(fields.username || ''), password: String(fields.password || ''),
+        notes: String(fields.notes || ''), authType: fields.authType === 'basic' ? 'basic' : 'form',
+        autoBasicAuth: fields.autoBasicAuth === true,
+        createdAt: fields.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString()
+      };
+    },
+    async saveVault(password, payload) {
+      if (password !== 'correct-master-password') throw new Error('Wrong master password');
+      persistedVault = JSON.parse(JSON.stringify(payload));
     }
   }
 };
@@ -259,6 +276,33 @@ function send(message, sender) {
     masterPassword: 'correct-master-password'
   }, topSender);
   assert.equal(response.ok, false, 'a route token cannot be used to unlock for a different site');
+
+  response = await send({
+    type: 'localVault:saveCredentialFromPopup', masterPassword: 'wrong-password', editingId: 'page-unlock-1',
+    credential: { site: 'example.com', username: 'inline-user', password: 'bad-attempt' }
+  }, extensionSender);
+  assert.equal(response.ok, false, 'popup edits reject an incorrect master password');
+  response = await send({
+    type: 'localVault:saveCredentialFromPopup', masterPassword: 'correct-master-password', editingId: 'page-unlock-1',
+    credential: { site: 'example.com', title: 'Inline Work', username: 'inline-user', password: 'updated-inline-secret', notes: 'updated note', autoBasicAuth: false }
+  }, extensionSender);
+  assert.equal(response.ok, true, 'trusted popup can edit and encrypt a saved credential without navigating to the manager');
+  assert.equal(response.action, 'updated');
+  assert.equal('password' in response, false, 'popup save response never returns plaintext credentials');
+  assert.equal(persistedVault.credentials.find((item) => item.id === 'page-unlock-1').password, 'updated-inline-secret');
+  assert.equal(persistedVault.credentials.find((item) => item.id === 'page-unlock-1').notes, 'updated note');
+  response = await send({
+    type: 'localVault:saveCredentialFromPopup', masterPassword: 'correct-master-password', editingId: '',
+    credential: { site: 'example.com', title: 'Popup Added', username: 'new-popup-user', password: 'new-popup-secret', notes: '', autoBasicAuth: false }
+  }, extensionSender);
+  assert.equal(response.ok, true, 'trusted popup can add and encrypt a new credential');
+  assert.equal(response.action, 'saved');
+  assert.equal(persistedVault.credentials.some((item) => item.username === 'new-popup-user' && item.password === 'new-popup-secret'), true);
+  response = await send({
+    type: 'localVault:saveCredentialFromPopup', masterPassword: 'correct-master-password', editingId: '',
+    credential: { site: 'example.com', username: 'bad-web-user', password: 'web-attempt' }
+  }, pageSender);
+  assert.equal(response.ok, false, 'webpages cannot add/edit vault entries through the popup save handler');
 
   console.log('All Local Vault background session and Basic Auth tests passed.');
 })().catch((error) => {

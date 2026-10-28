@@ -61,6 +61,23 @@ const Vault = window.VaultCore;
   reread.credentials.push(basicCredential);
   await Vault.saveVault('a-long-test-master-password', reread);
 
+  const mergeCurrent = [Vault.makeCredential({
+    id: 'browser-wins', site: 'https://merge.example/login', title: 'Browser copy', username: ' Alice ', password: 'browser-password'
+  })];
+  const mergeIncoming = [
+    { id: 'file-conflict', site: 'merge.example', title: 'File copy', username: 'alice', password: 'file-password' },
+    { id: 'file-only-1', site: 'only-file.example:8080', title: 'File-only A', username: 'bob', password: 'file-only-password' },
+    { id: 'file-only-2', site: 'https://second-file.example/path', title: 'File-only B', username: 'charlie', password: 'second-file-password' }
+  ];
+  const mergeResult = Vault.mergeCredentials(mergeCurrent, mergeIncoming);
+  assert.equal(mergeResult.added, 2, 'file-only entries are added when importing into a browser vault');
+  assert.equal(mergeResult.conflicts, 1, 'site + username conflicts are counted');
+  assert.equal(mergeResult.credentials.find((item) => item.id === 'browser-wins').password, 'browser-password', 'browser credentials win conflicts');
+  assert.equal(mergeResult.credentials.length, 3);
+  const emptyMerge = Vault.mergeCredentials([], mergeIncoming);
+  assert.equal(emptyMerge.added, 3, 'a freshly created empty browser vault imports all file credentials');
+  assert.equal(emptyMerge.credentials.length, 3);
+
   const csv = Vault.exportCsv(reread.credentials);
   const parsed = Vault.parseCsv(csv);
   assert.equal(parsed.credentials.length, 3);

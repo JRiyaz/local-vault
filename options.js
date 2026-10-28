@@ -432,7 +432,112 @@
     }
   }
 
+  function fileSyncMessage(text, success = false) {
+    const el = $('fileSyncMessage');
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('success', Boolean(text && success));
+  }
+  async function refreshFileSyncPath() {
+    const handle = await LocalVaultFileSync.getDirectoryHandle();
+    $('fileSyncPath').textContent = handle ? `Selected folder: ${handle.name} · file: ${LocalVaultFileSync.FILE_NAME}` : 'No folder selected. File sync is optional.';
+  }
+  async function chooseVaultFolder() {
+    if (!window.showDirectoryPicker) {
+      fileSyncMessage('Folder access is not supported in this browser. Use a current Chromium-based browser.');
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      // Pause mirroring before changing the directory handle. Never overwrite an
+      // existing backup just because the user selected its folder: an empty/new
+      // browser vault could otherwise replace the only copy of saved passwords.
+      await chrome.storage.local.set({ localVaultFileSyncEnabled: false, localVaultFileSyncReady: false });
+      await LocalVaultFileSync.saveDirectoryHandle(handle);
+      const fileStatus = await LocalVaultFileSync.inspectExistingFile(handle, true);
+      await refreshFileSyncPath();
+
+      if (fileStatus.exists) {
+        const sizeNote = Number.isFinite(fileStatus.size) ? ` (${fileStatus.size.toLocaleString()} bytes)` : '';
+        fileSyncMessage(`Existing encrypted backup found${sizeNote} and preserved. Click Reload passwords to merge it into this browser vault, or Update file to replace it with the current browser vault.`);
+        return;
+      }
+
+      if (vault) {
+        const envelope = await VaultCore.getEnvelope();
+        if (!envelope) throw new Error('The encrypted browser vault could not be found.');
+        await LocalVaultFileSync.writeEnvelopeToDirectory(handle, envelope, true);
+        await chrome.storage.local.set({ localVaultFileSyncEnabled: true, localVaultFileSyncReady: true });
+        fileSyncMessage(`Encrypted vault file created: ${LocalVaultFileSync.FILE_NAME}`, true);
+      } else {
+        await chrome.storage.local.set({ localVaultFileSyncEnabled: false, localVaultFileSyncReady: false });
+        fileSyncMessage('Folder selected. No backup file exists yet. Unlock the vault and click Update file to create it.', true);
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') fileSyncMessage(error.message || 'Could not select the folder.');
+    }
+  }
+  async function clearVaultFolder() {
+    try {
+      await LocalVaultFileSync.clearDirectoryHandle();
+      await chrome.storage.local.set({ localVaultFileSyncEnabled: false, localVaultFileSyncReady: false });
+      await refreshFileSyncPath();
+      fileSyncMessage('Automatic file sync is disabled. The existing encrypted file was not deleted.', true);
+    } catch (error) { fileSyncMessage(error.message || 'Could not disable file sync.'); }
+  }
+  async function updateVaultFile() {
+    if (!vault || !sessionPassword) { fileSyncMessage('Unlock the vault first to update the encrypted file.'); return; }
+    try {
+      const handle = await LocalVaultFileSync.getDirectoryHandle();
+      if (!handle) { fileSyncMessage('Choose a folder first.'); return; }
+      const envelope = await VaultCore.getEnvelope();
+      if (!envelope) throw new Error('The encrypted browser vault could not be found.');
+      await LocalVaultFileSync.writeEnvelopeToDirectory(handle, envelope, true);
+      await chrome.storage.local.set({ localVaultFileSyncEnabled: true, localVaultFileSyncReady: true });
+      fileSyncMessage(`Encrypted file updated: ${LocalVaultFileSync.FILE_NAME}`, true);
+    } catch (error) { fileSyncMessage(error.message || 'Could not update the encrypted file.'); }
+  }
+  async function reloadVaultFile() {
+    if (!vault || !sessionPassword) { fileSyncMessage('Unlock the vault first to reload passwords.'); return; }
+    try {
+      const handle = await LocalVaultFileSync.getDirectoryHandle();
+      if (!handle) { fileSyncMessage('Choose the folder containing local-vault.encrypted.json first.'); return; }
+      const envelope = await LocalVaultFileSync.readEnvelopeFromDirectory(handle, true);
+      // Decrypt and validate before touching the browser vault. A wrong password,
+      // malformed file, or unsupported format leaves the current vault unchanged.
+      const filePayload = await VaultCore.decryptEnvelope(sessionPassword, envelope);
+      if (!Array.isArray(filePayload.credentials)) throw new Error('The encrypted file does not contain a valid credentials list.');
+      const current = await VaultCore.unlockVault(sessionPassword);
+      const merge = VaultCore.mergeCredentials(current.credentials, filePayload.credentials);
+      const payload = { ...current, credentials: merge.credentials };
+      await VaultCore.saveVault(sessionPassword, payload);
+      vault = payload;
+      await publishSessionVault();
+      renderCredentials();
+
+      // Only enable automatic writes after the file has been decrypted and merged
+      // successfully. This prevents an empty/new browser vault from overwriting an
+      // existing backup before the user imports it.
+      const mergedEnvelope = await VaultCore.getEnvelope();
+      await LocalVaultFileSync.writeEnvelopeToDirectory(handle, mergedEnvelope, true);
+      await chrome.storage.local.set({ localVaultFileSyncEnabled: true, localVaultFileSyncReady: true });
+
+      if (merge.incomingCount === 0) {
+        fileSyncMessage(`Reload completed, but ${LocalVaultFileSync.FILE_NAME} contains 0 credentials. The browser vault was preserved (${payload.credentials.length} credentials).`, true);
+      } else {
+        fileSyncMessage(`Reload complete. File entries: ${merge.incomingCount}. Added: ${merge.added}. Kept existing browser entries for conflicts: ${merge.conflicts}. Browser vault total: ${payload.credentials.length}.`, true);
+      }
+    } catch (error) {
+      fileSyncMessage(error.message || 'Could not reload passwords from the file.');
+    }
+  }
+
   $('setupForm').addEventListener('submit', setupVault);
+  $('btnChooseVaultFolder').addEventListener('click', chooseVaultFolder);
+  $('btnClearVaultFolder').addEventListener('click', clearVaultFolder);
+  $('btnReloadVaultFile').addEventListener('click', reloadVaultFile);
+  $('btnUpdateVaultFile').addEventListener('click', updateVaultFile);
+  refreshFileSyncPath().catch(() => fileSyncMessage('Could not read saved folder settings.'));
   $('unlockForm').addEventListener('submit', unlockVault);
   $('btnAdd').addEventListener('click', () => openCredentialDialog());
 
