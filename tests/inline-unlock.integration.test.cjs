@@ -89,7 +89,45 @@ async function send(message, sender) {
   assert.equal(response.ok, true);
   assert.equal(response.credential.password, 'integration-secret', 'password is released only through the explicit credential retrieval endpoint');
 
-  console.log('Local Vault real-vault inline-unlock integration checks passed.');
+  // Chrome-style save/update prompt updates a temporary candidate in the background,
+  // then commits it with the master password without opening the options page.
+  response = await send({
+    type: 'localVault:queueCapture', site: 'example.com', title: 'Integration login',
+    username: 'integration-user', password: 'updated-integration-secret'
+  }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.suggestedAction, 'update', 'existing site+username credentials are classified as an update');
+  const updateCaptureId = response.captureId;
+  response = await send({
+    type: 'localVault:updatePendingCaptureFromPage', site: 'example.com', captureId: updateCaptureId,
+    username: 'integration-user', password: 'edited-integration-secret'
+  }, pageSender);
+  assert.equal(response.ok, true, 'the inline save prompt can edit candidate values before saving');
+  response = await send({
+    type: 'localVault:commitPendingCaptureFromPage', site: 'example.com', captureId: updateCaptureId,
+    masterPassword
+  }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.action, 'updated', 'confirming Update changes the existing entry, not a duplicate');
+  const finalPayload = await context.VaultCore.unlockVault(masterPassword);
+  assert.equal(finalPayload.credentials.find((item) => item.username === 'integration-user').password, 'edited-integration-secret');
+
+  response = await send({
+    type: 'localVault:queueCapture', site: 'example.com', title: 'New integration login',
+    username: 'new-integration-user', password: 'new-integration-secret'
+  }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.suggestedAction, 'save', 'a username not already stored is classified as Save');
+  const newCaptureId = response.captureId;
+  response = await send({
+    type: 'localVault:commitPendingCaptureFromPage', site: 'example.com', captureId: newCaptureId, masterPassword
+  }, pageSender);
+  assert.equal(response.ok, true);
+  assert.equal(response.action, 'saved', 'confirming Save creates a new credential entry');
+  const savedPayload = await context.VaultCore.unlockVault(masterPassword);
+  assert.equal(savedPayload.credentials.some((item) => item.username === 'new-integration-user' && item.password === 'new-integration-secret'), true);
+
+  console.log('Local Vault encrypted save/update integration checks passed.');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

@@ -41,6 +41,56 @@ async function clearSession() {
   if (chrome.storage.session) await chrome.storage.session.remove(SESSION_KEY);
 }
 
+function toSessionCredentials(credentials) {
+  return (Array.isArray(credentials) ? credentials : [])
+    .filter((item) => item && typeof item.site === 'string' && typeof item.password === 'string')
+    .map((item) => ({
+      id: String(item.id || ''),
+      site: String(item.site || '').toLowerCase(),
+      title: String(item.title || ''),
+      username: String(item.username || ''),
+      password: String(item.password || ''),
+      notes: String(item.notes || ''),
+      authType: item.authType === 'basic' ? 'basic' : 'form',
+      autoBasicAuth: item.autoBasicAuth === true,
+      allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth !== false,
+      createdAt: item.createdAt || '',
+      updatedAt: item.updatedAt || ''
+    }));
+}
+
+async function activateSessionFromPayload(payload) {
+  if (!chrome.storage.session || !Array.isArray(payload?.credentials)) {
+    throw new Error('session-storage-unavailable');
+  }
+  await chrome.storage.session.set({
+    [SESSION_KEY]: { credentials: toSessionCredentials(payload.credentials), lastActivityAt: Date.now() }
+  });
+}
+
+async function clearPendingCaptureRecord(captureId) {
+  const captures = await getPendingCaptures();
+  await chrome.storage.session.set({ [CAPTURES_KEY]: captures.filter((item) => item.id !== captureId) });
+  const selected = await chrome.storage.session.get(SELECTED_CAPTURE_KEY);
+  if (selected[SELECTED_CAPTURE_KEY] === captureId) await chrome.storage.session.remove(SELECTED_CAPTURE_KEY);
+  const routes = await getFrameRoutes();
+  let changed = false;
+  for (const [id, route] of Object.entries(routes)) {
+    if (route.captureId === captureId) { delete routes[id]; changed = true; }
+  }
+  if (changed) await chrome.storage.session.set({ [FRAME_ROUTES_KEY]: routes });
+}
+
+function classifyCapture(credentials, capture) {
+  if (credentials.some((item) => item.site === capture.site && item.username === capture.username &&
+      item.password === capture.password)) return 'alreadySaved';
+  if (!capture.username) return 'save';
+  const matching = credentials.filter((item) => item.site === capture.site && item.username === capture.username);
+  if (matching.length === 1) return 'update';
+  if (matching.length > 1) return 'ambiguous';
+  return 'save';
+}
+
 async function getActiveSession({ touch = true } = {}) {
   if (!chrome.storage.session) return null;
   const stored = await chrome.storage.session.get(SESSION_KEY);
@@ -153,18 +203,7 @@ async function handleMessage(message, sender) {
     if (!chrome.storage.session || !Array.isArray(payload?.credentials)) {
       return { ok: false, reason: 'session-storage-unavailable' };
     }
-    const safeCredentials = payload.credentials
-      .filter((item) => item && typeof item.site === 'string' && typeof item.password === 'string')
-      .map((item) => ({
-        id: String(item.id || ''),
-        site: String(item.site || '').toLowerCase(),
-        title: String(item.title || ''),
-        username: String(item.username || ''),
-        password: String(item.password || ''),
-        authType: item.authType === 'basic' ? 'basic' : 'form',
-        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true
-      }));
-    await chrome.storage.session.set({ [SESSION_KEY]: { credentials: safeCredentials, lastActivityAt: Date.now() } });
+    await activateSessionFromPayload(payload);
     // Only a boolean success leaves the background; decrypted credentials stay here.
     return { ok: true, unlocked: true };
   }
@@ -173,17 +212,9 @@ async function handleMessage(message, sender) {
     if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
     if (!chrome.storage.session) return { ok: false, reason: 'session-storage-unavailable' };
     const credentials = Array.isArray(message.credentials) ? message.credentials : [];
-    const safeCredentials = credentials.filter((item) => item && typeof item.site === 'string' && typeof item.password === 'string')
-      .map((item) => ({
-        id: String(item.id || ''),
-        site: String(item.site || '').toLowerCase(),
-        title: String(item.title || ''),
-        username: String(item.username || ''),
-        password: String(item.password || ''),
-        authType: item.authType === 'basic' ? 'basic' : 'form',
-        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true
-      }));
-    await chrome.storage.session.set({ [SESSION_KEY]: { credentials: safeCredentials, lastActivityAt: Date.now() } });
+    await chrome.storage.session.set({
+      [SESSION_KEY]: { credentials: toSessionCredentials(credentials), lastActivityAt: Date.now() }
+    });
     return { ok: true };
   }
 
@@ -211,7 +242,8 @@ async function handleMessage(message, sender) {
       .map((item) => ({
         id: item.id, site: item.site, title: item.title, username: item.username,
         authType: item.authType === 'basic' ? 'basic' : 'form',
-        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth === true,
+        autoBasicAuth: item.autoBasicAuth === true,
+        allowInsecureHttpBasicAuth: item.allowInsecureHttpBasicAuth !== false,
         updatedAt: item.updatedAt || ''
       }));
     return { ok: true, unlocked: true, credentials, lastActivityAt: session.lastActivityAt };
@@ -274,7 +306,7 @@ async function handleMessage(message, sender) {
     const session = await getActiveSession();
     if (!session) return { ok: false, locked: true, credentials: [] };
     const credentials = session.credentials
-      .filter((item) => item.site === route.site && item.authType !== 'basic')
+      .filter((item) => item.site === route.site)
       .map((item) => ({ id: item.id, site: item.site, title: item.title, username: item.username, authType: item.authType }));
     return { ok: true, locked: false, credentials };
   }
@@ -287,7 +319,7 @@ async function handleMessage(message, sender) {
     const session = await getActiveSession();
     if (!session) return { ok: false, reason: 'locked' };
     const credential = session.credentials.find((item) =>
-      item.id === credentialId && item.site === route.site && item.authType !== 'basic');
+      item.id === credentialId && item.site === route.site);
     if (!credential) return { ok: false, reason: 'credential-not-found' };
     try {
       const result = await chrome.tabs.sendMessage(route.tabId, {
@@ -316,18 +348,6 @@ async function handleMessage(message, sender) {
     }
   }
 
-  if (message.type === 'localVault:openRoutedPendingCapture') {
-    const route = await getAuthorizedFrameRoute(message.requestId, sender, 0);
-    const captureId = String(message.captureId || '');
-    if (!route || route.kind !== 'save' || route.captureId !== captureId) return { ok: false, reason: 'route-expired' };
-    const capture = (await getPendingCaptures()).find((item) => item.id === captureId && item.site === route.site);
-    if (!capture) return { ok: false, reason: 'capture-expired' };
-    await chrome.storage.session.set({ [SELECTED_CAPTURE_KEY]: capture.id });
-    await chrome.runtime.openOptionsPage();
-    chrome.runtime.sendMessage({ type: 'localVault:pendingCaptureQueued' }).catch(() => {});
-    return { ok: true };
-  }
-
   if (message.type === 'localVault:clearRoutedPendingCapture') {
     const route = await getAuthorizedFrameRoute(message.requestId, sender, 0);
     const captureId = String(message.captureId || '');
@@ -352,7 +372,7 @@ async function handleMessage(message, sender) {
     const session = await getActiveSession();
     if (!session) return { ok: false, locked: true, reason: 'locked', credentials: [] };
     const credentials = session.credentials
-      .filter((item) => item && typeof item === 'object' && item.site === requestedSite && item.authType !== 'basic')
+      .filter((item) => item && typeof item === 'object' && item.site === requestedSite)
       .map((item) => ({ id: item.id, site: item.site, title: item.title, username: item.username, authType: item.authType }));
     return { ok: true, locked: false, credentials };
   }
@@ -367,7 +387,7 @@ async function handleMessage(message, sender) {
     const session = await getActiveSession();
     if (!session) return { ok: false, reason: 'locked' };
     const credential = session.credentials.find((item) =>
-      item.id === credentialId && item.site === requestedSite && item.authType !== 'basic');
+      item.id === credentialId && item.site === requestedSite);
     if (!credential) return { ok: false, reason: 'credential-not-found' };
     return { ok: true, credential: {
       id: credential.id, site: credential.site, title: credential.title,
@@ -384,11 +404,6 @@ async function handleMessage(message, sender) {
     if (!password) return { ok: false, reason: 'password-required' };
     const username = String(message.username || '').slice(0, 1024);
     const active = await getActiveSession();
-    if (active && active.credentials.some((item) =>
-      item.site === pageUrl.host.toLowerCase() && item.authType !== 'basic' &&
-      item.username === username && item.password === password)) {
-      return { ok: true, alreadySaved: true };
-    }
     const captures = await getPendingCaptures();
     const capture = {
       id: crypto.randomUUID(),
@@ -398,13 +413,18 @@ async function handleMessage(message, sender) {
       password,
       authType: 'form',
       createdAt: Date.now(),
-      expiresAt: Date.now() + CAPTURE_TTL_MS
+      expiresAt: Date.now() + CAPTURE_TTL_MS,
+      suggestedAction: active ? 'save' : 'unknown'
     };
+    if (active) {
+      capture.suggestedAction = classifyCapture(active.credentials, capture);
+      if (capture.suggestedAction === 'alreadySaved') return { ok: true, alreadySaved: true, suggestedAction: 'alreadySaved' };
+    }
     // Deduplicate simultaneous submit/input notifications for the same site and username.
     const kept = captures.filter((item) => !(item.site === capture.site && item.username === capture.username));
     kept.unshift(capture);
     await chrome.storage.session.set({ [CAPTURES_KEY]: kept.slice(0, 10) });
-    if (message.openManager !== true && Number.isInteger(sender?.frameId) && sender.frameId > 0 &&
+    if (Number.isInteger(sender?.frameId) && sender.frameId > 0 &&
         sender.tab && Number.isInteger(sender.tab.id)) {
       const requestId = crypto.randomUUID();
       const routes = await getFrameRoutes();
@@ -418,16 +438,122 @@ async function handleMessage(message, sender) {
       await chrome.storage.session.set({ [FRAME_ROUTES_KEY]: routes });
       await sendToMainFrame(sender.tab.id, {
         type: 'localVault:topFrameSavePrompt', requestId,
-        capture: { id: capture.id, site: capture.site, title: capture.title, username: capture.username,
-          createdAt: capture.createdAt, expiresAt: capture.expiresAt }
+        capture: { id: capture.id, site: capture.site, title: capture.title, username: capture.username, password: capture.password,
+          suggestedAction: capture.suggestedAction, createdAt: capture.createdAt, expiresAt: capture.expiresAt }
       });
     }
-    if (message.openManager === true) {
-      await chrome.storage.session.set({ [SELECTED_CAPTURE_KEY]: capture.id });
-      await chrome.runtime.openOptionsPage();
-      chrome.runtime.sendMessage({ type: 'localVault:pendingCaptureQueued' }).catch(() => {});
+    return {
+      ok: true, captureId: capture.id, suggestedAction: capture.suggestedAction,
+      routedToTop: Number.isInteger(sender?.frameId) && sender.frameId > 0
+    };
+  }
+
+  if (message.type === 'localVault:updatePendingCaptureFromPage') {
+    const pageUrl = parseWebUrl(sender?.url);
+    const site = String(message.site || '').toLowerCase();
+    const captureId = String(message.captureId || '');
+    const username = String(message.username || '').slice(0, 1024);
+    const password = typeof message.password === 'string' ? message.password.slice(0, 4096) : '';
+    if (!pageUrl || !sender?.tab || !Number.isInteger(sender.frameId) || !site || !captureId || !password) {
+      return { ok: false, reason: 'invalid-request' };
     }
-    return { ok: true, captureId: capture.id };
+
+    if (message.requestId) {
+      if (sender.frameId !== 0) return { ok: false, reason: 'not-authorized' };
+      const route = await getAuthorizedFrameRoute(String(message.requestId), sender, 0);
+      if (!route || route.kind !== 'save' || route.captureId !== captureId || route.site !== site) {
+        return { ok: false, reason: 'route-expired' };
+      }
+    } else if (pageUrl.host.toLowerCase() !== site) {
+      return { ok: false, reason: 'site-mismatch' };
+    }
+
+    const captures = await getPendingCaptures();
+    const capture = captures.find((item) => item.id === captureId && item.site === site);
+    if (!capture || Number(capture.expiresAt) <= Date.now()) return { ok: false, reason: 'capture-expired' };
+    capture.username = username;
+    capture.password = password;
+    capture.title = String(message.title || capture.title || pageUrl.hostname).slice(0, 160);
+
+    const session = await getActiveSession();
+    capture.suggestedAction = session ? classifyCapture(session.credentials, capture) : 'unknown';
+    if (capture.suggestedAction === 'alreadySaved') {
+      await clearPendingCaptureRecord(captureId);
+      return { ok: true, alreadySaved: true, suggestedAction: 'alreadySaved' };
+    }
+    await chrome.storage.session.set({ [CAPTURES_KEY]: captures });
+    return { ok: true, suggestedAction: capture.suggestedAction };
+  }
+
+  if (message.type === 'localVault:commitPendingCaptureFromPage') {
+    const pageUrl = parseWebUrl(sender?.url);
+    const site = String(message.site || '').toLowerCase();
+    const captureId = String(message.captureId || '');
+    const masterPassword = typeof message.masterPassword === 'string' ? message.masterPassword : '';
+    if (!pageUrl || !sender?.tab || !Number.isInteger(sender.frameId) || !site || !captureId || !masterPassword) {
+      return { ok: false, reason: 'invalid-request' };
+    }
+
+    if (message.requestId) {
+      if (sender.frameId !== 0) return { ok: false, reason: 'not-authorized' };
+      const route = await getAuthorizedFrameRoute(String(message.requestId), sender, 0);
+      if (!route || route.kind !== 'save' || route.captureId !== captureId || route.site !== site) {
+        return { ok: false, reason: 'route-expired' };
+      }
+    } else if (pageUrl.host.toLowerCase() !== site) {
+      return { ok: false, reason: 'site-mismatch' };
+    }
+
+    const capture = (await getPendingCaptures()).find((item) => item.id === captureId && item.site === site);
+    if (!capture) return { ok: false, reason: 'capture-expired' };
+    if (Number(capture.expiresAt) <= Date.now()) return { ok: false, reason: 'capture-expired' };
+    if (typeof VaultCore === 'undefined' || typeof VaultCore.unlockVault !== 'function' || typeof VaultCore.saveVault !== 'function') {
+      return { ok: false, reason: 'vault-core-unavailable' };
+    }
+
+    let payload;
+    try { payload = await VaultCore.unlockVault(masterPassword); }
+    catch { return { ok: false, reason: 'unlock-failed' }; }
+    if (!Array.isArray(payload?.credentials)) return { ok: false, reason: 'invalid-vault' };
+
+    const action = classifyCapture(payload.credentials, capture);
+    if (action === 'alreadySaved') {
+      await activateSessionFromPayload(payload);
+      await clearPendingCaptureRecord(captureId);
+      return { ok: true, action: 'alreadySaved', site, username: capture.username };
+    }
+    if (action === 'ambiguous' && message.forceNew !== true) {
+      // Do not overwrite one of several accounts with the same site+username.
+      await activateSessionFromPayload(payload);
+      return { ok: false, reason: 'ambiguous-match' };
+    }
+
+    let finalAction = 'saved';
+    if (action === 'update') {
+      const index = payload.credentials.findIndex((item) => item.site === capture.site && item.username === capture.username);
+      if (index < 0) return { ok: false, reason: 'credential-changed' };
+      const existing = payload.credentials[index];
+      payload.credentials[index] = VaultCore.makeCredential({
+        id: existing.id, createdAt: existing.createdAt,
+        title: capture.title || existing.title, site: capture.site,
+        username: capture.username, password: capture.password,
+        notes: existing.notes || '', authType: existing.authType || 'form',
+        autoBasicAuth: existing.autoBasicAuth === true,
+        allowInsecureHttpBasicAuth: existing.allowInsecureHttpBasicAuth !== false
+      });
+      finalAction = 'updated';
+    } else {
+      payload.credentials.unshift(VaultCore.makeCredential({
+        title: capture.title, site: capture.site, username: capture.username, password: capture.password,
+        notes: '', authType: 'form', autoBasicAuth: false, allowInsecureHttpBasicAuth: true
+      }));
+    }
+
+    try { await VaultCore.saveVault(masterPassword, payload); }
+    catch { return { ok: false, reason: 'save-failed' }; }
+    await activateSessionFromPayload(payload);
+    await clearPendingCaptureRecord(captureId);
+    return { ok: true, action: finalAction, site, username: capture.username };
   }
 
   if (message.type === 'localVault:getPendingForPage') {
@@ -442,18 +568,6 @@ async function handleMessage(message, sender) {
         createdAt: item.createdAt, expiresAt: item.expiresAt
       }))
     };
-  }
-
-  if (message.type === 'localVault:openPendingCapture') {
-    const pageUrl = parseWebUrl(sender?.url);
-    if (!pageUrl) return { ok: false };
-    const captures = await getPendingCaptures();
-    const capture = captures.find((item) => item.id === message.captureId && item.site === pageUrl.host.toLowerCase());
-    if (!capture) return { ok: false, reason: 'capture-expired' };
-    await chrome.storage.session.set({ [SELECTED_CAPTURE_KEY]: capture.id });
-    await chrome.runtime.openOptionsPage();
-    chrome.runtime.sendMessage({ type: 'localVault:pendingCaptureQueued' }).catch(() => {});
-    return { ok: true };
   }
 
   if (message.type === 'localVault:getPendingCaptures') {
@@ -518,11 +632,11 @@ async function respondToBasicAuth(details, callback) {
     if (!url) { callback({}); return; }
     const session = await getActiveSession();
     if (!session) { callback({}); return; }
-    const matches = session.credentials.filter((item) => item.authType === 'basic' && item.site === url.host.toLowerCase());
+    const matches = session.credentials.filter((item) => item.autoBasicAuth === true && item.site === url.host.toLowerCase());
     // Never guess between multiple Basic Auth entries for the same origin.
     if (matches.length !== 1) { callback({}); return; }
-    // Basic Auth over HTTP is plaintext on the wire. New Basic Auth records default to
-    // enabled per the user's preference; any saved record with this flag false stays blocked.
+    // Basic Auth auto-response is separately opted into per entry. HTTP is permitted only
+    // when that entry's explicit transport policy allows it.
     if (url.protocol === 'http:' && matches[0].allowInsecureHttpBasicAuth !== true) { callback({}); return; }
     if (requestId) authAttempts.set(requestId, now);
     callback({ authCredentials: { username: matches[0].username, password: matches[0].password } });

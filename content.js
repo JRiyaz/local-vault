@@ -180,8 +180,16 @@
         .lv-master-password { display:block;width:100%;min-width:0;box-sizing:border-box;padding:10px 11px;border:1px solid #cfd8e6;border-radius:9px;background:#fff;color:#172842;font:13px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;outline-offset:2px; }
         .lv-master-password:focus { border-color:#2563eb;outline:2px solid rgba(37,99,235,.17); }
         .lv-unlock-error { color:#b42318;font-size:11px;overflow-wrap:anywhere; }
+        .lv-capture-form { display:grid; gap:8px; margin-top:8px; }
+        .lv-capture-label { display:grid; gap:4px; color:#34445d; font-size:11px; font-weight:750; }
+        .lv-capture-input { display:block; width:100%; min-width:0; box-sizing:border-box; padding:9px 10px; border:1px solid #cfd8e6; border-radius:8px; background:#fff; color:#172842; font:13px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; outline-offset:2px; }
+        .lv-capture-input:focus { border-color:#2563eb; outline:2px solid rgba(37,99,235,.17); }
+        .lv-capture-password-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+        .lv-capture-toggle { border:1px solid #cfd8e6; border-radius:8px; padding:0 9px; background:#f8fafc; color:#34445d; font:inherit; cursor:pointer; }
+        .lv-capture-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+        .lv-capture-actions .lv-action { margin-top:4px; }
         .lv-foot { margin-top:9px;color:#718096;font-size:10px; }
-        @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-unlock-label {color:#dbe5f2;} .lv-master-password {background:#202c3b;color:#e7edf7;border-color:#3a4b61;} .lv-unlock-error {color:#ff9f95;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
+        @media (prefers-color-scheme: dark) { .lv-panel {background:#17202d;color:#e7edf7;border-color:#38485d;} .lv-brand,.lv-entry {color:#e7edf7;} .lv-entry {background:#202c3b;border-color:#3a4b61;} .lv-entry:hover {background:#293b52;} .lv-user,.lv-sub,.lv-foot,.lv-note {color:#aab9cc;} .lv-lock {background:#382b2b;color:#ffd4ca;border-color:#674240;} .lv-unlock-label {color:#dbe5f2;} .lv-master-password {background:#202c3b;color:#e7edf7;border-color:#3a4b61;} .lv-capture-label {color:#dbe5f2;} .lv-capture-input {background:#202c3b;color:#e7edf7;border-color:#3a4b61;} .lv-capture-toggle {background:#202c3b;color:#dbe5f2;border-color:#3a4b61;} .lv-unlock-error {color:#ff9f95;} .lv-action.secondary {background:#202c3b;color:#a9c2ff;border-color:#3a4b61;} }
       `;
       panel = document.createElement('div');
       panel.className = 'lv-panel';
@@ -306,14 +314,13 @@
     };
   }
 
-  async function saveCandidate(candidate, openManager = true) {
+  async function saveCandidate(candidate) {
     if (!candidate?.password) return { ok: false };
     try {
       return await chrome.runtime.sendMessage({
         type: 'localVault:queueCapture',
         ...candidate,
-        site: SITE,
-        openManager
+        site: SITE
       });
     } catch {
       return { ok: false };
@@ -326,22 +333,41 @@
     button.type = 'button';
     button.addEventListener('click', async () => {
       button.disabled = true;
-      button.textContent = 'Opening Local Vault…';
-      const result = await saveCandidate(candidate, true);
+      button.textContent = 'Preparing save…';
+      const result = await saveCandidate(candidate);
       if (!result?.ok) {
         button.disabled = false;
         button.textContent = 'Save / update this login';
+        const note = makeElement('div', 'lv-note', 'Could not capture this login. Ensure a password is present and try again.');
+        panel.append(note);
         return;
       }
-      panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'Review the login and confirm Save or Update in Local Vault.'));
-      placePanel(field || null);
+      if (result.alreadySaved) {
+        panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'This exact username and password are already saved.'));
+        placePanel(field || null);
+        return;
+      }
+      if (result.routedToTop) {
+        panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'The save prompt is displayed in the main page.'));
+        placePanel(field || null);
+        return;
+      }
+      showPendingCapturePrompt({
+        id: result.captureId, site: SITE, title: candidate.title, username: candidate.username, password: candidate.password,
+        suggestedAction: result.suggestedAction, expiresAt: Date.now() + 5 * 60 * 1000
+      }, field);
     });
     panel.append(button);
   }
 
-  function renderInlineUnlock({ site = SITE, field = null, candidate = null, requestId = null, onUnlocked } = {}) {
+  function renderInlineUnlock({
+    site = SITE, field = null, candidate = null, requestId = null,
+    commitCaptureId = null, forceNew = false, onUnlocked, returnToCapture = null
+  } = {}) {
     panel.replaceChildren(makeHeader(site));
-    panel.append(makeElement('div', 'lv-note', 'Your vault is locked. Enter your master password here to view saved logins for this site.'));
+    panel.append(makeElement('div', 'lv-note', commitCaptureId
+      ? `Enter your master password to ${forceNew ? 'save this as a separate login' : 'save or update this login'}. The page will stay open.`
+      : 'Your vault is locked. Enter your master password here to view saved logins for this site.'));
 
     const form = makeElement('form', 'lv-unlock-form');
     const label = makeElement('label', 'lv-unlock-label', 'Master password');
@@ -356,7 +382,7 @@
     label.htmlFor = 'lv-master-password';
     passwordInput.id = 'lv-master-password';
 
-    const submit = makeElement('button', 'lv-action', 'Unlock & show logins');
+    const submit = makeElement('button', 'lv-action', commitCaptureId ? 'Unlock & save login' : 'Unlock & show logins');
     submit.type = 'submit';
     const error = makeElement('div', 'lv-unlock-error');
     error.setAttribute('role', 'status');
@@ -369,11 +395,13 @@
       if (!masterPassword) return;
       passwordInput.value = '';
       submit.disabled = true;
-      submit.textContent = 'Unlocking…';
+      submit.textContent = commitCaptureId ? 'Saving securely…' : 'Unlocking…';
       error.textContent = '';
       let response;
       try {
-        const request = { type: 'localVault:unlockFromPage', masterPassword, site };
+        const request = commitCaptureId
+          ? { type: 'localVault:commitPendingCaptureFromPage', masterPassword, site, captureId: commitCaptureId, forceNew }
+          : { type: 'localVault:unlockFromPage', masterPassword, site };
         if (requestId) request.requestId = requestId;
         response = await chrome.runtime.sendMessage(request);
       } catch {
@@ -383,17 +411,52 @@
         masterPassword = '';
         passwordInput.value = '';
       }
+
+      if (!response?.ok && response?.reason === 'ambiguous-match' && commitCaptureId) {
+        panel.replaceChildren(
+          makeHeader(site),
+          makeElement('div', 'lv-note', 'More than one saved login uses this site and username. Nothing was changed; choose whether to save this as a separate login.')
+        );
+        const separate = makeElement('button', 'lv-action', 'Save as a separate login');
+        separate.type = 'button';
+        separate.addEventListener('click', () => renderInlineUnlock({
+          site, field, requestId, commitCaptureId, forceNew: true, returnToCapture
+        }));
+        const cancel = makeElement('button', 'lv-action secondary', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', clearPanel);
+        panel.append(separate, cancel);
+        placePanel(field);
+        return;
+      }
       if (!response?.ok) {
         error.textContent = response?.reason === 'unlock-failed'
           ? 'Master password is incorrect, or the vault data could not be verified.'
           : response?.reason === 'route-expired'
             ? 'This login request expired. Focus the login field and try again.'
-            : 'Could not unlock the vault. Check the extension and try again.';
+            : response?.reason === 'capture-expired'
+              ? 'This save suggestion expired. Submit the form again to save it.'
+              : response?.reason === 'save-failed'
+                ? 'The vault could not be updated. Try again.'
+                : 'Could not complete the request. Check the extension and try again.';
         submit.disabled = false;
-        submit.textContent = 'Unlock & show logins';
+        submit.textContent = commitCaptureId ? 'Unlock & save login' : 'Unlock & show logins';
         passwordInput.focus();
         return;
       }
+
+      if (commitCaptureId) {
+        const messageText = response.action === 'updated'
+          ? `Updated the saved login${response.username ? ` for ${response.username}` : ''}.`
+          : response.action === 'alreadySaved'
+            ? 'This exact login is already saved. No changes were needed.'
+            : `Saved the login${response.username ? ` for ${response.username}` : ''} to your encrypted vault.`;
+        panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-note', messageText));
+        placePanel(field);
+        window.setTimeout(() => clearPanel(), 2600);
+        return;
+      }
+
       submit.textContent = 'Vault unlocked';
       error.textContent = 'Loading saved logins…';
       try {
@@ -406,6 +469,15 @@
     });
 
     panel.append(form);
+    if (commitCaptureId) {
+      const cancel = makeElement('button', 'lv-action secondary', 'Back to save prompt');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => {
+        if (returnToCapture) showPendingCapturePrompt(returnToCapture, field, requestId);
+        else clearPanel();
+      });
+      panel.append(cancel);
+    }
     if (candidate && field) addSaveButton(field, candidate);
     panel.append(makeElement('div', 'lv-foot', 'Your master password is sent only to Local Vault’s extension background and is not returned to this website.'));
     placePanel(field);
@@ -448,7 +520,7 @@
   }
 
   function fillCredential(credential, sourceField) {
-    if (credential.site !== SITE || credential.authType === 'basic') return;
+    if (credential.site !== SITE) return;
     isFilling = true;
     const passwordFields = visiblePasswordFields();
     const passwordField = passwordFields.find((field) => !field.value) || passwordFields.find((field) => field === sourceField) || passwordFields[0];
@@ -722,72 +794,189 @@
     });
   }
 
+  function getCaptureAction(capture) {
+    if (capture?.suggestedAction === 'update') return 'Update password';
+    if (capture?.suggestedAction === 'save') return 'Save password';
+    if (capture?.suggestedAction === 'ambiguous') return 'Save as new login';
+    if (capture?.suggestedAction === 'alreadySaved') return 'Already saved';
+    return 'Save / update password';
+  }
+
+  function getCapturePromptText(capture) {
+    const who = capture?.username ? ` for ${capture.username}` : '';
+    if (capture?.suggestedAction === 'update') return `A saved login already exists${who}. Update the saved password?`;
+    if (capture?.suggestedAction === 'save') return `Save this password${who} in Local Vault?`;
+    if (capture?.suggestedAction === 'ambiguous') return `Several saved logins match${who ? ` ${who}` : ' this site'}. Save as a separate login?`;
+    if (capture?.suggestedAction === 'alreadySaved') return 'This exact username and password are already saved.';
+    return `Save this login${who} or update the existing password if this username is already saved?`;
+  }
+
+  async function updatePendingCaptureFromPrompt(capture, requestId, username, password) {
+    try {
+      return await chrome.runtime.sendMessage({
+        type: 'localVault:updatePendingCaptureFromPage',
+        captureId: capture.id,
+        site: capture.site,
+        requestId: requestId || undefined,
+        username: String(username || '').slice(0, 1024),
+        password: String(password || '').slice(0, 4096)
+      });
+    } catch {
+      return { ok: false, reason: 'extension-unavailable' };
+    }
+  }
+
+  function renderCapturePrompt(capture, field = null, requestId = null) {
+    if (!capture?.id || !capture?.site || Number(capture.expiresAt) <= Date.now()) return;
+    if (requestId) activeTopPickerRequestId = requestId;
+    else activeField = field;
+    ensureUi(field, !field);
+    panel.replaceChildren(makeHeader(capture.suggestedAction === 'update' ? 'Update password?' : 'Save password?'));
+    panel.append(makeElement('div', 'lv-note', getCapturePromptText(capture)));
+
+    const form = makeElement('form', 'lv-capture-form');
+    const usernameLabel = makeElement('label', 'lv-capture-label', 'Username');
+    const usernameInput = makeElement('input', 'lv-capture-input');
+    usernameInput.type = 'text';
+    usernameInput.autocomplete = 'off';
+    usernameInput.maxLength = 1024;
+    usernameInput.value = String(capture.username || '');
+    usernameInput.setAttribute('aria-label', 'Username to save');
+    usernameLabel.append(usernameInput);
+
+    const passwordLabel = makeElement('label', 'lv-capture-label', 'Password');
+    const passwordRow = makeElement('div', 'lv-capture-password-row');
+    const passwordInput = makeElement('input', 'lv-capture-input');
+    passwordInput.type = 'password';
+    passwordInput.autocomplete = 'new-password';
+    passwordInput.maxLength = 4096;
+    passwordInput.required = true;
+    passwordInput.value = String(capture.password || '');
+    passwordInput.setAttribute('aria-label', 'Password to save');
+    const toggle = makeElement('button', 'lv-capture-toggle', 'Show');
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => {
+      const show = passwordInput.type === 'password';
+      passwordInput.type = show ? 'text' : 'password';
+      toggle.textContent = show ? 'Hide' : 'Show';
+    });
+    passwordRow.append(passwordInput, toggle);
+    passwordLabel.append(passwordRow);
+
+    const error = makeElement('div', 'lv-unlock-error');
+    error.setAttribute('role', 'status');
+    error.setAttribute('aria-live', 'polite');
+    const actions = makeElement('div', 'lv-capture-actions');
+    const dismiss = makeElement('button', 'lv-action secondary', 'Not now');
+    dismiss.type = 'button';
+    const commit = makeElement('button', 'lv-action', getCaptureAction(capture));
+    commit.type = 'submit';
+    if (capture.suggestedAction === 'alreadySaved') {
+      commit.disabled = true;
+      commit.textContent = 'Already saved';
+    }
+    actions.append(dismiss, commit);
+    form.append(usernameLabel, passwordLabel, error, actions);
+    panel.append(form);
+    if (capture.passwordNotAvailable) {
+      panel.append(makeElement('div', 'lv-foot', 'The pending password was captured before navigation but is not retained in this prompt. Re-enter it above to confirm saving.'));
+    } else {
+      panel.append(makeElement('div', 'lv-foot', 'Like the browser save prompt, review or edit the username and password before confirming. Nothing is saved until you choose Save or Update.'));
+    }
+    placePanel(field);
+
+    dismiss.addEventListener('click', async () => {
+      if (requestId) {
+        await chrome.runtime.sendMessage({ type: 'localVault:clearRoutedPendingCapture', requestId, captureId: capture.id });
+        if (activeTopPickerRequestId === requestId) clearPanel();
+      } else {
+        await chrome.runtime.sendMessage({ type: 'localVault:clearPendingCapture', captureId: capture.id });
+        clearPanel();
+      }
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (commit.disabled) return;
+      if (!passwordInput.value) {
+        error.textContent = 'Enter a password before saving.';
+        passwordInput.focus();
+        return;
+      }
+      commit.disabled = true;
+      dismiss.disabled = true;
+      commit.textContent = 'Preparing…';
+      error.textContent = '';
+      const updateResult = await updatePendingCaptureFromPrompt(capture, requestId, usernameInput.value, passwordInput.value);
+      if (!updateResult?.ok) {
+        commit.disabled = false;
+        dismiss.disabled = false;
+        commit.textContent = getCaptureAction(capture);
+        error.textContent = updateResult?.reason === 'capture-expired'
+          ? 'This save suggestion expired. Submit the login form again.'
+          : 'Could not update the save suggestion. Retry or submit the form again.';
+        return;
+      }
+      if (updateResult.alreadySaved) {
+        panel.replaceChildren(makeHeader(capture.site), makeElement('div', 'lv-note', 'This exact username and password are already saved.'));
+        placePanel(field);
+        window.setTimeout(clearPanel, 2200);
+        return;
+      }
+      const updatedCapture = {
+        ...capture,
+        username: String(usernameInput.value || '').slice(0, 1024),
+        password: String(passwordInput.value || '').slice(0, 4096),
+        suggestedAction: updateResult.suggestedAction || capture.suggestedAction,
+        passwordNotAvailable: false
+      };
+      if (updatedCapture.suggestedAction === 'ambiguous' && capture.suggestedAction !== 'ambiguous') {
+        panel.replaceChildren(
+          makeHeader(capture.site),
+          makeElement('div', 'lv-note', 'Several saved accounts use this username. Nothing has been changed; confirm saving this as a separate login.')
+        );
+        const separate = makeElement('button', 'lv-action', 'Save as a separate login');
+        separate.type = 'button';
+        separate.addEventListener('click', () => renderInlineUnlock({
+          site: capture.site, field, requestId, commitCaptureId: capture.id,
+          forceNew: true, returnToCapture: updatedCapture
+        }));
+        const back = makeElement('button', 'lv-action secondary', 'Back to edit details');
+        back.type = 'button';
+        back.addEventListener('click', () => renderCapturePrompt(updatedCapture, field, requestId));
+        panel.append(separate, back);
+        placePanel(field);
+        return;
+      }
+      renderInlineUnlock({
+        site: capture.site,
+        field,
+        requestId,
+        commitCaptureId: capture.id,
+        forceNew: updatedCapture.suggestedAction === 'ambiguous' && capture.suggestedAction === 'ambiguous',
+        returnToCapture: updatedCapture
+      });
+    });
+  }
+
   function showTopFrameSavePrompt(message) {
     if (!IS_TOP_FRAME || !message?.requestId || !message.capture?.id || !message.capture?.site) return;
     const requestId = String(message.requestId);
-    const capture = message.capture;
     activeTopPickerRequestId = requestId;
     activeField = null;
-    ensureUi(null, true);
-    panel.replaceChildren(makeHeader('Save this login?'));
-    panel.append(makeElement('div', 'lv-note', `Save the login you just submitted${capture.username ? ` for ${capture.username}` : ''} on ${capture.site}?`));
-    const save = makeElement('button', 'lv-action', 'Review and save login');
-    save.type = 'button';
-    save.addEventListener('click', async () => {
-      save.disabled = true;
-      save.textContent = 'Opening Local Vault…';
-      let response;
-      try {
-        response = await chrome.runtime.sendMessage({
-          type: 'localVault:openRoutedPendingCapture', requestId, captureId: capture.id
-        });
-      } catch { response = null; }
-      if (!response?.ok && activeTopPickerRequestId === requestId) {
-        panel.replaceChildren(makeHeader(capture.site), makeElement('div', 'lv-note', 'This save suggestion expired. Submit the form again to review it.'));
-        placePanel(null);
-      }
-    });
-    const dismiss = makeElement('button', 'lv-action secondary', 'Not now');
-    dismiss.type = 'button';
-    dismiss.addEventListener('click', async () => {
-      await chrome.runtime.sendMessage({ type: 'localVault:clearRoutedPendingCapture', requestId, captureId: capture.id });
-      if (activeTopPickerRequestId === requestId) clearPanel();
-    });
-    panel.append(save, dismiss, makeElement('div', 'lv-foot', 'The password stays in the extension background until you confirm saving in Local Vault.'));
-    placePanel(null);
+    renderCapturePrompt(message.capture, null, requestId);
   }
 
-  function showPendingCapturePrompt(capture, field = null) {
+  function showPendingCapturePrompt(capture, field = null, requestId = null) {
     if (!capture || capture.site !== SITE || Number(capture.expiresAt) <= Date.now()) return;
-    activeField = field;
-    ensureUi(field, !field);
-    panel.replaceChildren(makeHeader('Save this login?'));
-    panel.append(makeElement('div', 'lv-note', `Save the login you just submitted${capture.username ? ` for ${capture.username}` : ''}?`));
-    const save = makeElement('button', 'lv-action', 'Review and save login');
-    save.type = 'button';
-    save.addEventListener('click', async () => {
-      save.disabled = true;
-      save.textContent = 'Opening Local Vault…';
-      const response = await chrome.runtime.sendMessage({ type: 'localVault:openPendingCapture', captureId: capture.id });
-      if (!response?.ok) {
-        panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'This save suggestion has expired. Focus the login fields and try again.'));
-      }
-    });
-    const dismiss = makeElement('button', 'lv-action secondary', 'Not now');
-    dismiss.type = 'button';
-    dismiss.addEventListener('click', async () => {
-      await chrome.runtime.sendMessage({ type: 'localVault:clearPendingCapture', captureId: capture.id });
-      clearPanel();
-    });
-    panel.append(save, dismiss, makeElement('div', 'lv-foot', 'The credentials are only suggested temporarily. They are not added until you confirm in Local Vault.'));
-    placePanel(field);
+    renderCapturePrompt(capture, field, requestId);
   }
 
   async function showPendingForThisPage() {
     try {
       const response = await chrome.runtime.sendMessage({ type: 'localVault:getPendingForPage' });
       const capture = response?.captures?.[0];
-      if (capture) showPendingCapturePrompt(capture);
+      if (capture) showPendingCapturePrompt({ ...capture, password: '', passwordNotAvailable: true });
     } catch { /* Pending suggestions are optional. */ }
   }
 
@@ -834,10 +1023,10 @@
     if (!candidate.password) return;
     // Avoid prompting on every normal sign-in when this exact username/password is already saved.
     // If the vault is locked, the background cannot compare entries, so keep the short-lived suggestion.
-    chrome.runtime.sendMessage({ type: 'localVault:queueCapture', ...candidate, openManager: false })
+    chrome.runtime.sendMessage({ type: 'localVault:queueCapture', ...candidate })
       .then((response) => {
         if (response?.ok && !response.alreadySaved && IS_TOP_FRAME) {
-          showPendingCapturePrompt({ ...candidate, id: response.captureId, expiresAt: Date.now() + 5 * 60 * 1000 }, passwordField);
+          showPendingCapturePrompt({ id: response.captureId, site: candidate.site, title: candidate.title, username: candidate.username, password: candidate.password, suggestedAction: response.suggestedAction, expiresAt: Date.now() + 5 * 60 * 1000 }, passwordField);
         }
       }).catch(() => {});
   }, true);
@@ -877,7 +1066,7 @@
     if (message?.type === 'localVault:fillIntoFrame' && !IS_TOP_FRAME) {
       const credential = message.credential;
       if (message.requestId !== activeFrameRouteId || !activeField?.isConnected ||
-          !credential || credential.site !== SITE || credential.authType === 'basic') {
+          !credential || credential.site !== SITE) {
         sendResponse({ ok: false, reason: 'frame-or-site-mismatch' });
         return false;
       }

@@ -1,4 +1,4 @@
-# Local Vault 2.5.2
+# Local Vault 2.6.1
 
 Local Vault is an offline-first Chromium browser extension for password storage and autofill. It stores an encrypted vault in the browser profile, keeps separate records for multiple accounts at the same hostname/IP:port, and offers an in-page credential picker so the toolbar icon does not need to be visible.
 
@@ -23,29 +23,30 @@ The picker UI, including the inline master-password unlock form, is kept in a cl
 - For multi-step sign-in, select the saved entry on the username step and select it again on the password step.
 - Common field types (`username`, email, telephone/mobile, text fields with matching labels/IDs/placeholders, and password fields) are detected. Sites with unusual custom widgets may need manual use through the manager.
 
-## Save a login from a website
+## Save or update a login from a website
 
-- After entering a password in a normal website form, the in-page picker offers **Save / update this login**. It queues the form values securely in extension session storage and opens the manager for review; the main-page picker handles this flow for embedded login frames too.
-- When a password form is submitted, Local Vault temporarily queues a suggestion for up to five minutes and displays **Review and save login** in the top-level page, including when the form is embedded.
-- A suggested login is not added automatically. Confirm the values in the extension manager and choose Save or Update. If a matching site + username exists, its record is preselected for updating; review the password before saving.
-- The extension can only capture HTML form values exposed to its content script. It cannot read browser-native authentication dialogs or website fields that are outside its frame/site access.
+- When Local Vault detects a username/password pair, it shows an editable, browser-style prompt in the page with **Username** and **Password** fields. Nothing is saved until you confirm.
+- If the vault is already unlocked, Local Vault checks the exact site + username. A unique existing entry offers **Update password?**; a new identity offers **Save password?**. If the same credentials are already saved, it reports that no update is needed. If multiple entries share the same site + username, it does not overwrite one silently and asks you to save a separate login.
+- If the vault is locked, the prompt still stays on the page. Confirming Save/Update opens an inline master-password field, then classifies the credential against the decrypted vault and commits it. It does not navigate to the options/manager page. The master password is sent to the extension background for verification and is not returned to the website.
+- On form submission, Local Vault may show a temporary save/update suggestion. Its candidate expires after five minutes. Review the editable values and explicitly confirm Save or Update.
+- When a login form is embedded in an iframe, the top-level document displays the picker/save prompt; a short-lived route ties the operation to the original tab, frame, and site.
 
 ## HTTP Basic Authentication
 
-HTTP Basic Auth uses a browser-owned authentication dialog, not an HTML form, so a content-script picker cannot appear inside it. To use Basic Auth:
+HTTP Basic Auth uses a browser-owned authentication dialog, not an HTML form. A normal extension content script cannot set the username/password fields in that native dialog; Chrome's built-in password manager has browser-level integration that third-party extensions do not receive. Local Vault therefore gives you two explicit choices:
 
-1. Open the password manager and add a record for the exact hostname/IP and port.
-2. Choose **HTTP Basic Auth (browser dialog)** as the login type and save it.
-3. Unlock Local Vault. When a Basic Auth challenge appears, the extension automatically answers it only if exactly one Basic Auth record matches that exact hostname/IP:port and the vault is unlocked.
-4. For HTTP (not HTTPS), new Basic Auth entries have **Allow Basic Auth over unencrypted HTTP** enabled by default to support trusted local endpoints. The editor shows a warning because Basic Auth over HTTP is not secure: credentials can be observed on the network. Leave it disabled for public or untrusted networks. Existing entries retain their saved setting.
-5. If the vault was locked when the native browser dialog first appeared, unlock Local Vault and then use **Retry Basic Auth on this page** in the popup (or close the auth dialog and refresh). The browser-owned dialog cannot host an extension picker. If multiple entries match the same host:port, the extension will not guess between them.
+- **Manual entry (default):** Open the toolbar popup for the challenged host, then use **Copy username** and **Copy password** and paste them into the browser dialog. The popup makes the matching saved entry available without opening the options page.
+- **Automatic answer (opt-in per saved credential):** Enable **Automatically answer browser HTTP Basic Auth prompts** for the relevant entry. Once the vault is unlocked, Local Vault supplies credentials only when exactly one opted-in entry matches the exact hostname/IP + port. This skips the native dialog rather than pre-filling its fields. If multiple entries qualify, it does not guess.
 
-This is an explicit per-record choice because Basic Auth credentials may be released to a request without a visible HTML field or credential picker. Basic Auth support requires a recent Chromium browser with Manifest V3 `webRequestAuthProvider` support (Chrome 108+).
+No separate website-vs-Basic-Auth login type is required. All saved credentials remain eligible for ordinary website-form autofill regardless of legacy `authType` metadata. Automatic Basic Auth is a separate per-entry behavior because it sends a credential to a browser authentication challenge without a visible field for the user to inspect.
 
-## 2.5.1: active-tab session refresh
+For plain HTTP, **Allow automatic Basic Auth over unencrypted HTTP** is enabled by default for new entries as requested, but the warning remains prominent. It only matters when automatic answering is enabled. Basic Auth over HTTP is not secure: credentials can be observed on the network. Use it only for a trusted isolated LAN/test service. Existing entries keep their stored preference.
 
-When the toolbar popup unlocks or locks the vault, it now sends `localVault:sessionChanged` to the active tab using `chrome.tabs.sendMessage`, rather than `chrome.runtime.sendMessage` (which targets extension contexts and does not reliably notify page content scripts). The popup verifies that the background worker accepted and can read the unlocked session before displaying the unlocked state. If inline matching fails, the picker now reports a useful reason and includes a Retry action instead of only saying “unavailable on this page.”
+If a browser-owned Basic Auth dialog appeared while Local Vault was locked, unlock Local Vault and use the popup's **Retry automatic Basic Auth** button only for an entry that explicitly opted into automatic answering. The extension cannot pre-fill the native dialog; keep automatic answering disabled if you want to review/paste the fields yourself.
 
+## 2.6.1: inline save/update and unified credential matching
+
+The in-page save/update prompt now keeps the full action in the page: users can edit the username and password, confirm an Update or Save action, and enter their master password inline if the vault must be decrypted to re-encrypt the record. This flow does not open the manager/options page. Credential matching for normal forms ignores legacy login-type metadata; Basic Auth automatic response is a separate opt-in on each credential. Chromium extensions cannot fill the fields of the browser-owned HTTP Basic Auth dialog, so the toolbar popup offers copy/paste actions when automatic response is disabled.
 
 ## 2.5.2: Basic Auth over explicit HTTP opt-in and popup session resume
 

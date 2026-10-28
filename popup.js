@@ -127,10 +127,8 @@
     const list = $('credentialList');
     list.replaceChildren();
     const sourceCredentials = vault?.credentials || sessionCredentials || [];
-    const siteEntries = sourceCredentials.filter((item) => item.site === currentSite);
-    const entries = siteEntries.filter((item) => item.authType !== 'basic')
+    const siteEntries = sourceCredentials.filter((item) => item.site === currentSite)
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    const basicEntries = siteEntries.filter((item) => item.authType === 'basic');
 
     if (!currentSite) {
       const empty = document.createElement('div');
@@ -140,7 +138,7 @@
       return;
     }
 
-    if (!entries.length && !basicEntries.length) {
+    if (!siteEntries.length) {
       const empty = document.createElement('div');
       empty.className = 'no-credentials';
       empty.textContent = 'No saved logins for this site yet. Save a filled login form or add one manually.';
@@ -148,7 +146,8 @@
       return;
     }
 
-    entries.forEach((credential) => {
+    const activeProtocol = (() => { try { return new URL(activeTab?.url || '').protocol; } catch { return ''; } })();
+    siteEntries.forEach((credential) => {
       const item = document.createElement('article');
       item.className = 'credential-item';
       const head = document.createElement('div');
@@ -161,37 +160,12 @@
       username.className = 'credential-username';
       username.textContent = credential.username || 'No username saved';
       identity.append(title, username);
-      const count = document.createElement('span');
-      count.textContent = '●';
-      count.className = 'indicator-dot';
-      count.setAttribute('aria-hidden', 'true');
-      head.append(identity, count);
-      const fill = document.createElement('button');
-      fill.className = 'fill-button';
-      fill.type = 'button';
-      fill.textContent = 'Fill this login';
-      fill.addEventListener('click', () => fillCredential(credential, fill));
-      item.append(head, fill);
-      list.append(item);
-    });
-
-    const activeProtocol = (() => { try { return new URL(activeTab?.url || '').protocol; } catch { return ''; } })();
-    basicEntries.forEach((credential) => {
-      const item = document.createElement('article');
-      item.className = 'credential-item';
-      const head = document.createElement('div');
-      head.className = 'credential-item-head';
-      const identity = document.createElement('div');
-      const title = document.createElement('div');
-      title.className = 'credential-label';
-      title.textContent = credential.title || credential.username || 'Basic Auth login';
-      const username = document.createElement('div');
-      username.className = 'credential-username';
-      username.textContent = credential.username || 'No username saved';
-      const kind = document.createElement('div');
-      kind.className = 'auth-kind';
-      kind.textContent = 'HTTP Basic Auth · browser dialog';
-      identity.append(title, username, kind);
+      if (credential.autoBasicAuth) {
+        const kind = document.createElement('div');
+        kind.className = 'auth-kind';
+        kind.textContent = `Automatic Basic Auth enabled${activeProtocol === 'http:' && credential.allowInsecureHttpBasicAuth ? ' · HTTP is unencrypted' : ''}`;
+        identity.append(kind);
+      }
       const count = document.createElement('span');
       count.textContent = '●';
       count.className = 'indicator-dot';
@@ -199,36 +173,93 @@
       head.append(identity, count);
       item.append(head);
 
-      const httpBlocked = activeProtocol === 'http:' && credential.allowInsecureHttpBasicAuth !== true;
-      const ambiguous = basicEntries.length !== 1;
-      if (httpBlocked) {
-        const warning = document.createElement('div');
-        warning.className = 'auth-warning';
-        warning.textContent = 'Auto-authentication is disabled for HTTP because the connection is unencrypted. Edit this entry to explicitly allow it only for a trusted LAN/test service.';
-        item.append(warning);
-      } else if (ambiguous) {
-        const warning = document.createElement('div');
-        warning.className = 'auth-warning';
-        warning.textContent = 'Multiple Basic Auth entries match this host:port. Local Vault will not guess which account to send.';
-        item.append(warning);
+      const fill = document.createElement('button');
+      fill.className = 'fill-button';
+      fill.type = 'button';
+      fill.textContent = 'Fill website login';
+      fill.addEventListener('click', () => fillCredential(credential, fill));
+      item.append(fill);
+
+      const copyRow = document.createElement('div');
+      copyRow.className = 'popup-actions';
+      const copyUser = document.createElement('button');
+      copyUser.className = 'btn btn-plain';
+      copyUser.type = 'button';
+      copyUser.textContent = 'Copy username';
+      copyUser.addEventListener('click', () => copyCredentialValue(credential.username, 'Username'));
+      const copyPass = document.createElement('button');
+      copyPass.className = 'btn btn-plain';
+      copyPass.type = 'button';
+      copyPass.textContent = 'Copy password';
+      copyPass.addEventListener('click', async () => {
+        const full = await getFullCredential(credential);
+        if (full?.password) copyCredentialValue(full.password, 'Password');
+        else message('popupMessage', 'Could not retrieve this password. Unlock the vault again.');
+      });
+      copyRow.append(copyUser, copyPass);
+      item.append(copyRow);
+
+      if (credential.autoBasicAuth) {
+        const autoBasicCount = siteEntries.filter((entry) => entry.autoBasicAuth === true).length;
+        const httpBlocked = activeProtocol === 'http:' && credential.allowInsecureHttpBasicAuth !== true;
+        if (autoBasicCount > 1) {
+          const warning = document.createElement('div');
+          warning.className = 'auth-warning';
+          warning.textContent = 'Several credentials are enabled for automatic Basic Auth on this host:port. Local Vault will not guess which one to send.';
+          item.append(warning);
+        } else {
+          const retry = document.createElement('button');
+          retry.className = 'fill-button';
+          retry.type = 'button';
+          retry.textContent = httpBlocked ? 'HTTP Basic Auth blocked by setting' : 'Retry automatic Basic Auth';
+          retry.disabled = httpBlocked;
+          retry.addEventListener('click', () => retryBasicAuth(credential, retry, autoBasicCount));
+          item.append(retry);
+        }
       } else {
-        const retry = document.createElement('button');
-        retry.className = 'fill-button';
-        retry.type = 'button';
-        retry.textContent = 'Retry Basic Auth on this page';
-        retry.addEventListener('click', () => retryBasicAuth(credential, retry, basicEntries.length));
-        item.append(retry);
-      }
-      if (httpBlocked) {
-        const manage = document.createElement('button');
-        manage.className = 'fill-button';
-        manage.type = 'button';
-        manage.textContent = 'Review HTTP setting in manager';
-        manage.addEventListener('click', openManager);
-        item.append(manage);
+        const note = document.createElement('div');
+        note.className = 'auth-warning';
+        note.textContent = 'For browser-native Basic Auth dialogs, extensions cannot prefill the dialog fields. Copy the username and password above and paste them into the dialog. You can separately enable automatic Basic Auth in Manage passwords; that signs in without showing the dialog.';
+        item.append(note);
       }
       list.append(item);
     });
+  }
+
+  async function getFullCredential(credential) {
+    if (typeof credential.password === 'string') return credential;
+    try {
+      const selected = await chrome.runtime.sendMessage({
+        type: 'localVault:getSessionCredentialForExtension', credentialId: credential.id, site: currentSite
+      });
+      return selected?.ok && typeof selected.credential?.password === 'string' ? selected.credential : null;
+    } catch { return null; }
+  }
+
+  async function copyCredentialValue(value, label) {
+    if (!value) {
+      message('popupMessage', `${label} is empty.`);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      message('popupMessage', `${label} copied. Paste it into the browser authentication dialog.`, true);
+    } catch {
+      try {
+        const input = document.createElement('textarea');
+        input.value = value;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.append(input);
+        input.select();
+        const copied = document.execCommand('copy');
+        input.remove();
+        message('popupMessage', copied ? `${label} copied. Paste it into the browser authentication dialog.` : `Could not copy ${label.toLowerCase()}.`, copied);
+      } catch {
+        message('popupMessage', `Could not copy ${label.toLowerCase()}.`);
+      }
+    }
   }
 
   async function retryBasicAuth(credential, button, matchingCount) {
@@ -236,8 +267,8 @@
       message('popupMessage', 'The current site no longer matches this Basic Auth entry.');
       return;
     }
-    if (matchingCount !== 1) {
-      message('popupMessage', 'More than one Basic Auth credential matches this site. Local Vault will not guess.');
+    if (matchingCount !== 1 || credential.autoBasicAuth !== true) {
+      message('popupMessage', 'Automatic Basic Auth is not enabled for this credential.');
       return;
     }
     let protocol = '';
@@ -248,8 +279,7 @@
     }
     setButtonBusy(button, true, 'Retrying…');
     try {
-      // The browser-owned prompt cannot be filled interactively. Reloading creates a new auth challenge;
-      // the background answers it only when the vault is unlocked and this exact entry is eligible.
+      // This is explicitly opt-in automatic authentication; it skips the browser-owned dialog.
       await chrome.tabs.reload(activeTab.id);
       window.close();
     } catch {
@@ -349,9 +379,8 @@
     $('credentialUsername').value = values.username || '';
     $('credentialPassword').value = values.password || '';
     $('credentialNotes').value = values.notes || '';
-    $('credentialAuthType').value = values.authType || 'form';
-    $('credentialAllowInsecureHttpBasicAuth').checked = (values.allowInsecureHttpBasicAuth ?? ($('credentialAuthType').value === 'basic')) === true;
-    $('popupInsecureBasicField').classList.toggle('hidden', $('credentialAuthType').value !== 'basic');
+    $('credentialAutoBasicAuth').checked = values.autoBasicAuth === true;
+    $('credentialAllowInsecureHttpBasicAuth').checked = values.allowInsecureHttpBasicAuth !== false;
     $('credentialPassword').type = 'password';
     $('btnGenerate').textContent = 'Generate';
     message('saveMessage', '');
@@ -371,7 +400,8 @@
         username: $('credentialUsername').value,
         password: $('credentialPassword').value,
         notes: $('credentialNotes').value,
-        authType: $('credentialAuthType').value,
+        authType: 'form',
+        autoBasicAuth: $('credentialAutoBasicAuth').checked,
         allowInsecureHttpBasicAuth: $('credentialAllowInsecureHttpBasicAuth').checked
       });
       vault.credentials.unshift(credential); // Same-site accounts are separate records by design.
@@ -490,12 +520,6 @@
     showState('lockedState');
   }
 
-  $('credentialAuthType').addEventListener('change', () => {
-    const isBasic = $('credentialAuthType').value === 'basic';
-    $('popupInsecureBasicField').classList.toggle('hidden', !isBasic);
-    if (isBasic) $('credentialAllowInsecureHttpBasicAuth').checked = true;
-    else $('credentialAllowInsecureHttpBasicAuth').checked = false;
-  });
 
   $('btnManage').addEventListener('click', openManager);
   $('btnOpenManager').addEventListener('click', openManager);

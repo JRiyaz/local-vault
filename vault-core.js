@@ -186,8 +186,8 @@
   }
 
   function validateMasterPassword(password) {
-    if (typeof password !== 'string' || password.length < 10) {
-      throw new Error('Use a master password with at least 10 characters.');
+    if (typeof password !== 'string' || password.length < 7) {
+      throw new Error('Use a master password with at least 7 characters.');
     }
     if (password.length > 1024) throw new Error('The master password is too long.');
   }
@@ -201,8 +201,13 @@
       username: String(fields.username ?? ''),
       password: String(fields.password ?? ''),
       notes: String(fields.notes ?? ''),
+      // authType remains for backwards-compatible imports, but normal website autofill
+      // and Basic Auth eligibility are independent of this legacy label.
       authType: fields.authType === 'basic' ? 'basic' : 'form',
-      allowInsecureHttpBasicAuth: fields.authType === 'basic' && fields.allowInsecureHttpBasicAuth !== false,
+      autoBasicAuth: fields.autoBasicAuth === true,
+      // Keep this policy independent of the legacy authType. The UI defaults it to true
+      // as requested; automatic Basic Auth itself remains opt-in via autoBasicAuth.
+      allowInsecureHttpBasicAuth: fields.allowInsecureHttpBasicAuth !== false,
       createdAt: fields.createdAt || now,
       updatedAt: now
     };
@@ -214,7 +219,7 @@
   }
 
   function exportCsv(credentials) {
-    const headers = ['title', 'site', 'username', 'password', 'notes', 'authType', 'allowInsecureHttpBasicAuth', 'createdAt', 'updatedAt'];
+    const headers = ['title', 'site', 'username', 'password', 'notes', 'authType', 'autoBasicAuth', 'allowInsecureHttpBasicAuth', 'createdAt', 'updatedAt'];
     const rows = credentials.map((credential) => headers.map((key) => csvEscape(credential[key])).join(','));
     return '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
   }
@@ -266,6 +271,7 @@
     const titleIndex = findIndex(['title', 'name', 'label']);
     const notesIndex = findIndex(['notes', 'note', 'comments', 'comment']);
     const authTypeIndex = findIndex(['authtype', 'logintype', 'type']);
+    const autoBasicIndex = findIndex(['autobasicauth', 'automaticbasicauth', 'answerbasicauth']);
     const insecureBasicIndex = findIndex(['allowinsecurehttpbasicauth', 'allowhttpbasicauth', 'insecurebasicauth']);
     if (siteIndex < 0 || usernameIndex < 0 || passwordIndex < 0) {
       throw new Error('CSV headers must include a site/domain/URL, username, and password column.');
@@ -289,6 +295,7 @@
           title: cell(titleIndex),
           notes: cell(notesIndex),
           authType: cell(authTypeIndex).toLowerCase().includes('basic') ? 'basic' : 'form',
+          autoBasicAuth: ['true', '1', 'yes', 'on'].includes(cell(autoBasicIndex).trim().toLowerCase()),
           allowInsecureHttpBasicAuth: (() => {
             if (insecureBasicIndex < 0 || cell(insecureBasicIndex).trim() === '') return undefined;
             return ['true', '1', 'yes', 'on'].includes(cell(insecureBasicIndex).trim().toLowerCase());

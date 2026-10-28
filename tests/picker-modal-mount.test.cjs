@@ -37,4 +37,16 @@ assert.doesNotMatch(source, /function askToUnlock\(field, candidate\)[\s\S]{0,65
 assert.match(optionsCss, /\.form-field input\[type=\"checkbox\"\][\s\S]*?width:\s*16px/);
 assert.match(optionsCss, /\.checkbox-line\s*\{[\s\S]*?grid-template-columns:\s*16px minmax\(0, 1fr\)/);
 
+
+const capturePromptStart = source.indexOf('function renderCapturePrompt(');
+const capturePromptEnd = source.indexOf('function showTopFrameSavePrompt(', capturePromptStart);
+assert.ok(capturePromptStart >= 0 && capturePromptEnd > capturePromptStart, 'inline capture prompt is present');
+const capturePromptSource = source.slice(capturePromptStart, capturePromptEnd);
+assert.match(capturePromptSource, /updatePendingCaptureFromPrompt/,
+  'save/update prompt sends edited credentials to the background for validated commit');
+assert.match(capturePromptSource, /renderInlineUnlock\(/,
+  'save/update can request a master password inline when re-encryption is required');
+assert.doesNotMatch(capturePromptSource, /localVault:openManager|openOptionsPage/,
+  'page save/update must not navigate to the extension manager');
+
 console.log('Local Vault dialog-aware picker and inline-unlock checks passed.');

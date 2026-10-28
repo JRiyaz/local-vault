@@ -69,7 +69,7 @@ const Vault = window.VaultCore;
   assert.equal(basicCsvWithoutHttpFlag.credentials[0].allowInsecureHttpBasicAuth, true, 'Basic Auth CSV rows without an HTTP flag use the new Basic Auth default');
   const basicCsvExplicitlyDisabled = Vault.parseCsv('title,site,username,password,authType,allowInsecureHttpBasicAuth\nSafe lab,lab.example:8080,lab-user,lab-secret,basic,false');
   assert.equal(basicCsvExplicitlyDisabled.credentials[0].allowInsecureHttpBasicAuth, false, 'CSV may explicitly keep HTTP Basic Auth disabled');
-  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x' }).allowInsecureHttpBasicAuth, false, 'form logins never enable the Basic Auth HTTP setting');
+  assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x' }).allowInsecureHttpBasicAuth, true, 'new credentials default to the requested HTTP setting regardless of legacy login type');
   assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic' }).allowInsecureHttpBasicAuth, true, 'new Basic Auth entries default to HTTP enabled as requested');
   assert.equal(Vault.makeCredential({ site: 'example.com', password: 'x', authType: 'basic', allowInsecureHttpBasicAuth: false }).allowInsecureHttpBasicAuth, false, 'an explicit user opt-out is respected');
 

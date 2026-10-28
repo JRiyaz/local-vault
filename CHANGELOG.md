@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.1
+
+- Replaced extension-manager navigation from page save/update prompts with a Chrome-style in-page form containing editable username and password fields.
+- Existing site + username entries are classified as updates; new identities are saved as new entries, and duplicate ambiguous matches require explicit confirmation.
+- When a master password is needed to re-encrypt the vault, the prompt remains inline; no save/update action opens the manager page.
+- Removed the conceptual dependency on a separate website-vs-Basic-Auth login type. All saved credentials can fill website forms; Basic Auth automatic answering is an independent per-credential opt-in.
+- Documented the Chromium API limitation: extensions cannot prefill fields in the browser-owned HTTP Basic Auth dialog. The popup provides copy actions when automatic answering is disabled; automatic answering bypasses the dialog and is never enabled implicitly.
+- Updated regression coverage for inline save/update, encrypted commit, type-independent matching, and native Basic Auth dialog guidance.
+
+
 ## 2.5.3
 
 - Added inline master-password unlock to the in-page picker. A successful unlock immediately loads matching credential labels without opening the extension manager.
