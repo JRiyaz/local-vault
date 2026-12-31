@@ -11,6 +11,8 @@ Local Vault is an offline-first Chromium browser extension for password storage 
 5. If upgrading an earlier unpacked version, load/reload the new folder and accept the updated permissions. Keep the extension in the same browser profile to retain its encrypted vault.
 6. Open Local Vault once, create/unlock the vault, and add/import your logins.
 
+To unlock from the toolbar popup, enter your master password and press **Enter** or click **Unlock vault**.
+
 Version 2.5.0 replaces the previous Popover API approach after it failed to display reliably over the reported login dialog. The picker is mounted inside the closest detected HTML dialog/modal containing its anchor, or at the viewport level when there is no dialog.
 
 The picker UI, including the inline master-password unlock form, is kept in a closed shadow root. The extension background verifies the master password and remains responsible for credential lookup and per-entry password release. For embedded frames, the top-level document receives account labels only; after a deliberate selection, the background relays the selected credential directly to the originating frame. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.

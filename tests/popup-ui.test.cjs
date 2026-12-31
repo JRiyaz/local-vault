@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { test } = require('node:test');
+const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const popupHtml = fs.readFileSync(path.join(root, 'popup.html'), 'utf8');
 const popupJs = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
@@ -35,3 +37,64 @@ const ids = [...popupHtml.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(ids.length, new Set(ids).size, 'popup HTML does not contain duplicate IDs');
 
 console.log('Popup UI regression checks passed.');
+
+test('Enter in the toolbar password field uses the same guarded submission as the Unlock button', async () => {
+  const elements = new Map();
+  function getElementById(id) {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        dataset: {}, listeners: {}, classList: { toggle() {} },
+        addEventListener(name, callback) { this.listeners[name] = callback; },
+        replaceChildren() {}, append() {}
+      });
+    }
+    return elements.get(id);
+  }
+  const sent = [];
+  let finishUnlock;
+  let attempts = 0;
+  vm.runInNewContext(popupJs, {
+    document: { getElementById, createElement: () => ({}), addEventListener() {} },
+    VaultCore: {
+      unlockVault(password) {
+        assert.equal(password, 'test-master-password');
+        attempts++;
+        return new Promise((resolve) => { finishUnlock = () => resolve({ credentials: [] }); });
+      }
+    },
+    chrome: { runtime: { async sendMessage(message) { sent.push(message.type); return { ok: true }; } } }
+  });
+
+  const input = getElementById('masterPassword');
+  const form = getElementById('unlockForm');
+  const button = getElementById('btnUnlock');
+  let pending;
+  form.requestSubmit = (submitter) => {
+    assert.equal(submitter, button);
+    pending = form.listeners.submit({ preventDefault() {} });
+  };
+  function keydown(options) {
+    const event = {
+      key: 'Enter', preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; },
+      ...options
+    };
+    input.listeners.keydown(event);
+    return event;
+  }
+  input.value = 'test-master-password';
+  assert.equal(keydown({ isComposing: true }).prevented, undefined);
+  assert.equal(keydown({ key: 'Escape' }).prevented, undefined);
+  assert.equal(keydown({ repeat: true }).prevented, true);
+  assert.equal(attempts, 0);
+  const enter = keydown();
+  assert.equal(enter.prevented, true);
+  assert.equal(enter.stopped, true);
+  assert.equal(button.disabled, true);
+  keydown();
+  assert.equal(attempts, 1);
+  finishUnlock();
+  await pending;
+  assert.deepEqual(sent, ['localVault:setSession', 'localVault:touchSession']);
+  assert.equal(input.value, '');
+  assert.equal(button.disabled, false);
+});

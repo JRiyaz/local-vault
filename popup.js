@@ -433,6 +433,7 @@
   async function unlock(event) {
     event.preventDefault();
     const button = $('btnUnlock');
+    if (button.disabled) return;
     const password = $('masterPassword').value;
     message('unlockMessage', '');
     setButtonBusy(button, true, 'Unlocking…');
@@ -554,6 +555,13 @@
   $('btnOpenManager').addEventListener('click', openManager);
   $('btnCreateVault').addEventListener('click', openManager);
   $('unlockForm').addEventListener('submit', unlock);
+  $('masterPassword').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const button = $('btnUnlock');
+    if (!event.repeat && !button.disabled) $('unlockForm').requestSubmit(button);
+  });
   $('btnLock').addEventListener('click', lock);
   $('btnSaveFromPage').addEventListener('click', () => saveFromPage($('btnSaveFromPage')));
   $('btnAddLogin').addEventListener('click', addLogin);
