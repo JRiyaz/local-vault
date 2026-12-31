@@ -122,7 +122,7 @@
   function resetLockTimer() {
     clearTimeout(lockTimer);
     if (!sessionPassword) return;
-    lockTimer = setTimeout(() => lockApp(false), 5 * 60 * 1000);
+    lockTimer = setTimeout(() => lockApp(false), 60 * 60 * 1000);
   }
 
   function showToast(text, kind = 'normal') {

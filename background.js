@@ -11,7 +11,7 @@ const SELECTED_CAPTURE_KEY = 'localVaultSelectedCapture';
 const FRAME_ROUTES_KEY = 'localVaultFrameRoutes';
 const BASIC_ONESHOT_KEY = 'localVaultBasicAuthOneShot';
 const FRAME_ROUTE_TTL_MS = 2 * 60 * 1000;
-const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000;
 const CAPTURE_TTL_MS = 5 * 60 * 1000;
 const authAttempts = new Map();
 
