@@ -31,7 +31,7 @@ assert.match(coreJs, /password\.length < 4/, 'master-password minimum is four ch
 assert.match(coreJs, /at least 4 characters/i, 'core validation explains the four-character minimum');
 assert.match(optionsHtml, /minlength="4"/g, 'creation and change forms accept four-character passwords');
 assert.doesNotMatch(optionsHtml, /minlength="7"|letters only|letters-only/i, 'no seven-character or letters-only UI restriction remains');
-assert.equal(manifest.version, '2.6.6', 'manifest version matches the package');
+assert.equal(manifest.version, '2.6.7', 'manifest version matches the package');
 
 const ids = [...popupHtml.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(ids.length, new Set(ids).size, 'popup HTML does not contain duplicate IDs');

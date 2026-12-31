@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.6.7
+- The in-page picker ignores search boxes and unrelated contact fields. It opens below, beside, or above a login field without moving keyboard focus away.
+- Pressing Enter in the toolbar password field now uses the same unlock flow as clicking **Unlock vault**.
+- Vault saves reject stale edits instead of overwriting newer changes. Normal saves reuse the verified encryption key.
+- Lock is no longer undone by an in-flight session activity update. Activity updates write only a timestamp and are throttled.
+- Embedded autofill acknowledges successful fills without opening a second picker in the child frame.
+- Extended the unlocked session's inactivity timeout to 12 hours.
+
+## Planned
+- [ ] Per-site autofill controls: disable the in-page picker on selected sites while keeping toolbar autofill available.
+
 ## 2.6.6
 - Fixed encrypted-file reload/restore for a freshly installed or empty browser vault by moving credential merging into a tested core helper. File-only credentials are now imported even when the browser vault starts empty; site + username conflicts retain the browser copy.
 - Fixed a data-loss hazard: choosing a folder that already contains `local-vault.encrypted.json` no longer overwrites the backup with the current browser vault. Existing backups are preserved until **Reload passwords** succeeds or the user explicitly selects **Update file**.
