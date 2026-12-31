@@ -28,21 +28,54 @@
     return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) !== 0;
   }
 
+  const identifierTypes = ['text', 'email', 'tel', 'number'];
+  const loginHints = /\b(?:log ?in|sign ?in|sign ?up|register|authenticate|auth)\b/i;
+  const usernameHints = /\b(?:user ?name|user ?id|log ?in|sign ?in)\b/i;
+  const identifierHints = /\b(?:e ?mail|identifier|account|mobile|phone|cell ?phone|telephone|msisdn|customer ?id|member ?id)\b/i;
+
+  function hintText(...parts) {
+    return parts.join(' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+  }
+
   function fieldHints(field) {
-    return `${field.autocomplete || ''} ${field.name || ''} ${field.id || ''} ${field.type || ''} ${field.placeholder || ''} ${field.getAttribute('aria-label') || ''} ${field.getAttribute('data-testid') || ''} ${field.getAttribute('inputmode') || ''}`.toLowerCase();
+    return hintText(field.name, field.id, field.placeholder, field.getAttribute('aria-label'),
+      field.getAttribute('data-testid'), ...Array.from(field.labels || [], (label) => label.textContent));
+  }
+
+  function isSearchField(field, hints) {
+    return field.type === 'search' || field.matches('[role="searchbox" i]') ||
+      Boolean(field.closest('search, [role="search" i]') || field.form?.matches('[role="search" i]')) ||
+      /\b(?:search(?:box|bar|field|input|term)?|filter|look ?up|query)\b/i.test(hints);
+  }
+
+  function hasLoginContext(field) {
+    const form = field.form;
+    const scope = form || field.closest('dialog, [role="dialog"]');
+    if (!scope) return false;
+    const controls = form ? Array.from(form.elements) : [...scope.querySelectorAll('input, button')];
+    if (controls.some((control) => control.type === 'password' && isVisible(control) && !control.disabled && !control.readOnly)) return true;
+    if (loginHints.test(hintText(scope.id, scope.getAttribute('name'), scope.getAttribute('aria-label'),
+      form?.getAttribute('action')?.split(/[?#]/)[0]))) return true;
+    return controls.some((control) => control.type === 'submit' &&
+      loginHints.test(hintText(control.value, control.textContent, control.getAttribute('aria-label'))));
+  }
+
+  function hasUsernameHint(field, hints) {
+    return /(?:^|\s)username$/i.test(field.autocomplete.trim()) || usernameHints.test(hints);
+  }
+
+  function hasIdentifierHint(field, hints) {
+    return ['email', 'tel'].includes(field.type) || /^(?:email|tel)$/i.test(field.getAttribute('inputmode') || '') ||
+      /(?:^|\s)(?:email|tel(?:-\w+)?)$/i.test(field.autocomplete.trim()) || identifierHints.test(hints);
   }
 
   function isPotentialLoginField(field) {
     if (!(field instanceof HTMLInputElement) || !isVisible(field) || field.disabled || field.readOnly) return false;
-    const type = (field.type || 'text').toLowerCase();
+    if (field.type === 'password') return true;
+    if (!identifierTypes.includes(field.type)) return false;
     const hints = fieldHints(field);
-    if (type === 'password') return true;
-    if (field.autocomplete === 'username' || field.autocomplete === 'email' || field.autocomplete === 'tel') return true;
-    if (type === 'email' || type === 'tel') return true;
-    if (['text', 'search', 'number'].includes(type)) {
-      return /user.?name|user.?id|login|e.?mail|identifier|account|mobile|phone|cell.?phone|telephone|msisdn|customer.?id|member.?id/.test(hints);
-    }
-    return false;
+    if (isSearchField(field, hints)) return false;
+    return hasUsernameHint(field, hints) || (hasIdentifierHint(field, hints) && hasLoginContext(field));
   }
 
   function nodeLooksLikeDialog(node) {
@@ -289,15 +322,14 @@
   }
 
   function findUsernameField(passwordField) {
-    const form = passwordField?.closest('form') || document;
-    const fields = [...form.querySelectorAll('input:not([type="password"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="checkbox"]):not([type="radio"]):not([type="search"])')]
-      .filter((field) => isVisible(field) && !field.disabled && !field.readOnly);
-    const hinted = fields.find((field) => {
-      const hints = fieldHints(field);
-      return field.autocomplete === 'username' || field.autocomplete === 'email' || field.autocomplete === 'tel' ||
-        /user.?name|user.?id|login|e.?mail|identifier|account|mobile|phone|telephone|msisdn|customer.?id|member.?id/.test(hints) || field.type === 'email' || field.type === 'tel';
-    });
-    return hinted || fields.find((field) => ['text', 'tel', 'number', 'email'].includes(field.type));
+    const form = passwordField?.form;
+    const controls = form ? Array.from(form.elements) : [...document.querySelectorAll('input')];
+    const fields = controls.filter((field) => field instanceof HTMLInputElement &&
+      identifierTypes.includes(field.type) && isVisible(field) && !field.disabled && !field.readOnly)
+      .map((field) => ({ field, hints: fieldHints(field) }))
+      .filter(({ field, hints }) => !isSearchField(field, hints));
+    const hinted = fields.find(({ field, hints }) => hasUsernameHint(field, hints) || hasIdentifierHint(field, hints));
+    return (hinted || fields[0])?.field;
   }
 
   function readCandidate(sourceField) {
@@ -772,7 +804,7 @@
   }
 
   function requestTopFramePicker(field) {
-    if (!field || !field.isConnected) return;
+    if (!field?.isConnected || !isPotentialLoginField(field)) return;
     if (IS_TOP_FRAME) {
       inspectField(field).catch(() => clearPanel());
       return;
@@ -980,31 +1012,23 @@
     } catch { /* Pending suggestions are optional. */ }
   }
 
-  function rememberUsername(field) {
-    if (!(field instanceof HTMLInputElement) || field.type === 'password') return;
-    if (!isPotentialLoginField(field)) return;
-    const hints = fieldHints(field);
-    if (/user.?name|user.?id|login|e.?mail|identifier|account|mobile|phone|telephone|msisdn|customer.?id|member.?id/.test(hints) || field.type === 'email' || field.type === 'tel') {
-      if (field.value) lastObservedUsername = field.value;
-    }
-  }
-
   document.addEventListener('focusin', (event) => {
     if (isFilling) return;
     const target = event.target;
-    rememberUsername(target);
-    if (target instanceof HTMLInputElement && isPotentialLoginField(target)) {
-      requestTopFramePicker(target);
-    }
+    if (!isPotentialLoginField(target)) return;
+    if (target.type !== 'password' && target.value) lastObservedUsername = target.value;
+    requestTopFramePicker(target);
   }, true);
 
   document.addEventListener('input', (event) => {
     if (isFilling) return;
     const target = event.target;
-    rememberUsername(target);
-    if (!(target instanceof HTMLInputElement) || !isPotentialLoginField(target)) return;
+    if (!isPotentialLoginField(target)) return;
+    if (target.type !== 'password' && target.value) lastObservedUsername = target.value;
     clearTimeout(inputTimer);
-    inputTimer = window.setTimeout(() => requestTopFramePicker(target), 180);
+    inputTimer = window.setTimeout(() => {
+      if (document.activeElement === target) requestTopFramePicker(target);
+    }, 180);
   }, true);
 
   document.addEventListener('submit', (event) => {
@@ -1078,7 +1102,6 @@
     return false;
   });
 
-  const initial = document.activeElement;
-  if (initial instanceof HTMLInputElement && isPotentialLoginField(initial)) requestTopFramePicker(initial);
+  requestTopFramePicker(document.activeElement);
   showPendingForThisPage();
 })();

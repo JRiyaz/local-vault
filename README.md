@@ -18,10 +18,10 @@ The picker UI, including the inline master-password unlock form, is kept in a cl
 ## Hide the toolbar icon and use autofill
 
 - The in-page picker works from the content script. You can hide or unpin the toolbar icon; the popup does not have to remain open.
-- Focus a username, email, mobile/phone, or password field. The picker lists credentials for the exact hostname and port of the frame containing that field, and is rendered in the main page even when the field is inside an embedded login iframe.
+- Focus a detected login field. The picker lists credentials for the exact hostname and port of the frame containing that field, and is rendered in the main page even when the field is inside an embedded login iframe.
 - Select a saved entry to fill available fields. The extension does not submit a website form.
 - For multi-step sign-in, select the saved entry on the username step and select it again on the password step.
-- Common field types (`username`, email, telephone/mobile, text fields with matching labels/IDs/placeholders, and password fields) are detected. Sites with unusual custom widgets may need manual use through the manager.
+- The picker ignores search boxes. Password fields and explicitly marked username fields are detected directly; generic email, phone, and account fields need sign-in context, such as a password field in the same form or a sign-in button. Sites with unusual custom widgets may need manual use through the manager.
 
 ## Save or update a login from a website
 
