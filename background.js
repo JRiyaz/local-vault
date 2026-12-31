@@ -6,14 +6,17 @@
 if (typeof importScripts === 'function') importScripts('vault-core.js');
 
 const SESSION_KEY = 'localVaultUnlockedSession';
+const SESSION_ACTIVITY_KEY = 'localVaultSessionActivityAt';
 const CAPTURES_KEY = 'localVaultPendingCaptures';
 const SELECTED_CAPTURE_KEY = 'localVaultSelectedCapture';
 const FRAME_ROUTES_KEY = 'localVaultFrameRoutes';
 const BASIC_ONESHOT_KEY = 'localVaultBasicAuthOneShot';
 const FRAME_ROUTE_TTL_MS = 2 * 60 * 1000;
 const IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000;
+const SESSION_TOUCH_INTERVAL_MS = 10 * 1000;
 const CAPTURE_TTL_MS = 5 * 60 * 1000;
 const authAttempts = new Map();
+let sessionOperations = Promise.resolve();
 
 async function initializeSessionStorage() {
   try {
@@ -38,8 +41,18 @@ function parseWebUrl(value) {
   }
 }
 
-async function clearSession() {
-  if (chrome.storage.session) await chrome.storage.session.remove([SESSION_KEY, BASIC_ONESHOT_KEY]);
+function withSessionStorage(operation) {
+  const result = sessionOperations.then(operation);
+  sessionOperations = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+async function clearStoredSession() {
+  if (chrome.storage.session) await chrome.storage.session.remove([SESSION_KEY, SESSION_ACTIVITY_KEY, BASIC_ONESHOT_KEY]);
+}
+
+function clearSession() {
+  return withSessionStorage(clearStoredSession);
 }
 
 function toSessionCredentials(credentials) {
@@ -63,9 +76,10 @@ async function activateSessionFromPayload(payload) {
   if (!chrome.storage.session || !Array.isArray(payload?.credentials)) {
     throw new Error('session-storage-unavailable');
   }
-  await chrome.storage.session.set({
-    [SESSION_KEY]: { credentials: toSessionCredentials(payload.credentials), lastActivityAt: Date.now() }
-  });
+  await withSessionStorage(() => chrome.storage.session.set({
+    [SESSION_KEY]: { credentials: toSessionCredentials(payload.credentials) },
+    [SESSION_ACTIVITY_KEY]: Date.now()
+  }));
 }
 
 async function clearPendingCaptureRecord(captureId) {
@@ -93,19 +107,23 @@ function classifyCapture(credentials, capture) {
 
 async function getActiveSession({ touch = true } = {}) {
   if (!chrome.storage.session) return null;
-  const stored = await chrome.storage.session.get(SESSION_KEY);
-  const session = stored[SESSION_KEY];
-  if (!session || !Array.isArray(session.credentials)) return null;
-  const lastActivityAt = Number(session.lastActivityAt || 0);
-  if (!lastActivityAt || Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS) {
-    await clearSession();
-    return null;
-  }
-  if (touch) {
-    session.lastActivityAt = Date.now();
-    await chrome.storage.session.set({ [SESSION_KEY]: session });
-  }
-  return session;
+  return withSessionStorage(async () => {
+    const stored = await chrome.storage.session.get([SESSION_KEY, SESSION_ACTIVITY_KEY]);
+    const session = stored[SESSION_KEY];
+    if (!session || !Array.isArray(session.credentials)) return null;
+    // Older sessions stored the activity timestamp with the credentials.
+    let lastActivityAt = Number(stored[SESSION_ACTIVITY_KEY] ?? session.lastActivityAt ?? 0);
+    const now = Date.now();
+    if (!lastActivityAt || now - lastActivityAt >= IDLE_TIMEOUT_MS) {
+      await clearStoredSession();
+      return null;
+    }
+    if (touch && now - lastActivityAt >= SESSION_TOUCH_INTERVAL_MS) {
+      lastActivityAt = now;
+      await chrome.storage.session.set({ [SESSION_ACTIVITY_KEY]: lastActivityAt });
+    }
+    return { credentials: session.credentials, lastActivityAt };
+  });
 }
 
 async function getFrameRoutes() {
@@ -212,9 +230,7 @@ async function handleMessage(message, sender) {
     if (!isExtensionPage(sender)) return { ok: false, reason: 'not-authorized' };
     if (!chrome.storage.session) return { ok: false, reason: 'session-storage-unavailable' };
     const credentials = Array.isArray(message.credentials) ? message.credentials : [];
-    await chrome.storage.session.set({
-      [SESSION_KEY]: { credentials: toSessionCredentials(credentials), lastActivityAt: Date.now() }
-    });
+    await activateSessionFromPayload({ credentials });
     return { ok: true };
   }
 
@@ -342,7 +358,7 @@ async function handleMessage(message, sender) {
     }
 
     try { await VaultCore.saveVault(masterPassword, payload); }
-    catch { return { ok: false, reason: 'save-failed' }; }
+    catch (error) { return { ok: false, reason: error?.code === 'vault-changed' ? 'vault-changed' : 'save-failed' }; }
     try { await activateSessionFromPayload(payload); }
     catch { return { ok: false, reason: 'session-update-failed' }; }
 
@@ -422,7 +438,8 @@ async function handleMessage(message, sender) {
           username: credential.username, password: credential.password, authType: credential.authType
         }
       }, { frameId: route.frameId });
-      return result?.ok ? { ok: true } : { ok: false, reason: result?.reason || 'fill-failed' };
+      if (!result?.ok) return { ok: false, reason: result?.reason || 'fill-failed' };
+      return { ok: true, filled: result.filled === 'username' ? 'username' : 'password' };
     } catch {
       return { ok: false, reason: 'frame-unavailable' };
     }
@@ -642,7 +659,7 @@ async function handleMessage(message, sender) {
     }
 
     try { await VaultCore.saveVault(masterPassword, payload); }
-    catch { return { ok: false, reason: 'save-failed' }; }
+    catch (error) { return { ok: false, reason: error?.code === 'vault-changed' ? 'vault-changed' : 'save-failed' }; }
     await activateSessionFromPayload(payload);
     await clearPendingCaptureRecord(captureId);
     return { ok: true, action: finalAction, site, username: capture.username };

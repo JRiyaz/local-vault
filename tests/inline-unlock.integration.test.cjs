@@ -31,9 +31,12 @@ const chromeStub = {
     },
     session: {
       async setAccessLevel() {},
-      async get(key) { return key in sessionStore ? { [key]: sessionStore[key] } : {}; },
+      async get(key) {
+        const keys = Array.isArray(key) ? key : [key];
+        return Object.fromEntries(keys.filter((item) => item in sessionStore).map((item) => [item, sessionStore[item]]));
+      },
       async set(values) { Object.assign(sessionStore, values); },
-      async remove(key) { delete sessionStore[key]; }
+      async remove(key) { for (const item of (Array.isArray(key) ? key : [key])) delete sessionStore[item]; }
     }
   },
   tabs: { async sendMessage() { return { ok: true }; } },
@@ -43,6 +46,7 @@ const chromeStub = {
 
 const context = {
   chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number,
+  navigator: { locks: { request: (_name, work) => work() } },
   Uint8Array, TextEncoder, TextDecoder, crypto: webcrypto, btoa, atob, setTimeout, clearTimeout
 };
 vm.createContext(context);

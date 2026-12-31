@@ -385,6 +385,7 @@
       if (!response?.ok) {
         if (response?.reason === 'unlock-failed') throw new Error('Master password was not accepted. Check it and try again.');
         if (response?.reason === 'credential-not-found') throw new Error('This login no longer exists. Close the editor and reopen it.');
+        if (response?.reason === 'vault-changed') throw new Error('The vault changed while saving. Review this login before retrying.');
         if (response?.reason === 'field-too-long') throw new Error('One or more fields exceed the allowed length.');
         throw new Error(response?.message || 'Could not save the login. Try again.');
       }

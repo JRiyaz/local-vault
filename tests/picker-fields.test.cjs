@@ -13,6 +13,7 @@ class Input {
   }
   getAttribute(name) { return this.attributes[name] ?? null; }
   getClientRects() { return this.hidden ? [] : [{}]; }
+  dispatchEvent() {}
   matches(selector) {
     return selector === '[role="searchbox" i]' && this.getAttribute('role') === 'searchbox';
   }
@@ -38,6 +39,7 @@ function runPicker(fields, initial = null) {
   const listeners = {};
   const messages = [];
   let timer;
+  let receiveMessage;
   const document = {
     activeElement: initial,
     querySelectorAll: (selector) => selector === 'input' ? fields : fields.filter((field) => field.type === 'password'),
@@ -47,12 +49,15 @@ function runPicker(fields, initial = null) {
     document,
     location: { protocol: 'https:', host: 'example.com', hostname: 'example.com' },
     HTMLInputElement: Input,
+    HTMLTextAreaElement: class {},
     HTMLFormElement: Form,
+    Event,
+    InputEvent: Event,
     getComputedStyle: () => ({ opacity: '1' }),
     window: { top: {}, addEventListener() {}, setTimeout: (callback) => { timer = callback; } },
     clearTimeout: () => { timer = null; },
     chrome: { runtime: {
-      onMessage: { addListener() {} },
+      onMessage: { addListener(listener) { receiveMessage = listener; } },
       async sendMessage(message) { messages.push(message); return { ok: true }; }
     } },
     crypto: { randomUUID: () => 'picker-request-id' }
@@ -66,7 +71,15 @@ function runPicker(fields, initial = null) {
     submit: (form) => listeners.submit({ target: form }),
     flushTimer() { const pending = timer; timer = null; pending?.(); },
     requests: () => messages.filter(({ type }) => type === 'localVault:requestTopFramePicker'),
-    capture: () => messages.find(({ type }) => type === 'localVault:queueCapture')
+    capture: () => messages.find(({ type }) => type === 'localVault:queueCapture'),
+    fill(credential) {
+      let response;
+      receiveMessage({
+        type: 'localVault:fillIntoFrame', requestId: 'picker-request-id',
+        credential: { site: 'example.com', ...credential }
+      }, null, (result) => { response = result; });
+      return response;
+    }
   };
 }
 
@@ -128,4 +141,19 @@ test('search text is not captured as the username when the login form is submitt
   const picker = runPicker([search, username, password]);
   picker.submit(form);
   assert.equal(picker.capture()?.username, 'saved-user');
+});
+
+test('routed autofill acknowledges successful fills without mounting a picker in the child frame', () => {
+  const password = new Input({ type: 'password' });
+  const passwordStep = runPicker([password], password);
+  const passwordResult = passwordStep.fill({ password: 'saved-password' });
+  assert.equal(passwordResult.ok, true);
+  assert.equal(passwordResult.filled, 'password');
+  assert.equal(password.value, 'saved-password');
+
+  const username = new Input({ autocomplete: 'username' });
+  const usernameStep = runPicker([username], username);
+  assert.equal(usernameStep.fill({ password: 'saved-password' }).reason, 'no-suitable-fields');
+  assert.equal(usernameStep.fill({ username: 'saved-user' }).filled, 'username');
+  assert.equal(username.value, 'saved-user');
 });

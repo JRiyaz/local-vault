@@ -493,9 +493,11 @@
             ? 'This login request expired. Focus the login field and try again.'
             : response?.reason === 'capture-expired'
               ? 'This save suggestion expired. Submit the form again to save it.'
-              : response?.reason === 'save-failed'
-                ? 'The vault could not be updated. Try again.'
-                : 'Could not complete the request. Check the extension and try again.';
+              : response?.reason === 'vault-changed'
+                ? 'The vault changed while saving. Review this login before retrying.'
+                : response?.reason === 'save-failed'
+                  ? 'The vault could not be updated. Try again.'
+                  : 'Could not complete the request. Check the extension and try again.';
         submit.disabled = false;
         submit.textContent = commitCaptureId ? 'Unlock & save login' : 'Unlock & show logins';
         passwordInput.focus();
@@ -566,37 +568,42 @@
   }
 
   function setFieldValue(field, value) {
-    if (!field || !field.isConnected) return;
+    if (!field?.isConnected) return false;
     if (document.activeElement !== field) field.focus({ preventScroll: true });
     const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
     if (setter) setter.call(field, value); else field.value = value;
     field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
     field.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
   }
 
   function fillCredential(credential, sourceField) {
-    if (credential.site !== SITE) return;
+    if (credential.site !== SITE) return null;
     isFilling = true;
-    const passwordFields = visiblePasswordFields();
-    const passwordField = passwordFields.find((field) => !field.value) || passwordFields.find((field) => field === sourceField) || passwordFields[0];
-    if (passwordField) {
-      const usernameField = findUsernameField(passwordField);
-      if (credential.username && usernameField) setFieldValue(usernameField, credential.username);
-      setFieldValue(passwordField, credential.password);
-    } else if (credential.username && sourceField instanceof HTMLInputElement) {
-      setFieldValue(sourceField, credential.username);
-    } else {
+    try {
+      const passwordFields = visiblePasswordFields();
+      const passwordField = passwordFields.find((field) => !field.value) || passwordFields.find((field) => field === sourceField) || passwordFields[0];
+      if (passwordField) {
+        const usernameField = findUsernameField(passwordField);
+        if (credential.username && usernameField) setFieldValue(usernameField, credential.username);
+        if (setFieldValue(passwordField, credential.password)) return 'password';
+      } else if (credential.username && sourceField instanceof HTMLInputElement && setFieldValue(sourceField, credential.username)) {
+        return 'username';
+      }
+      return null;
+    } finally {
       isFilling = false;
-      panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', 'No suitable username, email, mobile, or password field is visible. Focus the next step and select the login again.'));
-      placePanel(sourceField);
-      return false;
     }
-    isFilling = false;
-    panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', passwordField ? 'Login details filled. Review them before continuing.' : 'Username / email filled. Continue to the password step, then select this login again.'));
-    placePanel(sourceField);
-    window.setTimeout(clearPanel, 2200);
-    return true;
+  }
+
+  function showFillResult(result, field) {
+    const detail = result === 'password' ? 'Login details filled. Review them before continuing.'
+      : result === 'username' ? 'Username / email filled. Continue to the password step, then select this login again.'
+        : 'No suitable username, email, mobile, or password field is visible. Focus the next step and select the login again.';
+    panel.replaceChildren(makeHeader(SITE), makeElement('div', 'lv-note', detail));
+    placePanel(field);
+    if (result) window.setTimeout(clearPanel, 2200);
   }
 
   async function inspectField(field) {
@@ -692,7 +699,7 @@
       placePanel(field);
       return;
     }
-    fillCredential(selected.credential, field);
+    showFillResult(fillCredential(selected.credential, field), field);
   }
 
   function addRoutedSaveButton(site, requestId) {
@@ -812,7 +819,10 @@
     } catch { result = null; }
     if (activeTopPickerRequestId !== requestId) return;
     if (result?.ok) {
-      panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-note', 'Login details filled. Review them before continuing.'));
+      const detail = result.filled === 'username'
+        ? 'Username / email filled. Continue to the password step, then select this login again.'
+        : 'Login details filled. Review them before continuing.';
+      panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-note', detail));
       placePanel(null);
       window.setTimeout(() => {
         if (activeTopPickerRequestId === requestId) clearPanel();
@@ -1134,7 +1144,7 @@
         return false;
       }
       const filled = fillCredential(credential, activeField);
-      sendResponse({ ok: Boolean(filled), reason: filled ? undefined : 'no-suitable-fields' });
+      sendResponse(filled ? { ok: true, filled } : { ok: false, reason: 'no-suitable-fields' });
       return false;
     }
     if (message?.type === 'localVault:sessionChanged' && activeField?.isConnected) requestTopFramePicker(activeField);

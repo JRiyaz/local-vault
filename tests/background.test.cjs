@@ -9,6 +9,12 @@ const listeners = [];
 let authListener;
 const tabMessages = [];
 let topFramePickerFits = true;
+let timeOffset = 0;
+let pauseSessionWrite;
+const sessionWrites = [];
+class TestDate extends Date {
+  static now() { return Date.now() + timeOffset; }
+}
 const chromeStub = {
   runtime: {
     id: 'test-extension-id',
@@ -22,8 +28,19 @@ const chromeStub = {
   storage: {
     session: {
       async setAccessLevel() {},
-      async get(key) { return key in sessionStore ? { [key]: sessionStore[key] } : {}; },
-      async set(value) { Object.assign(sessionStore, value); },
+      async get(key) {
+        const keys = Array.isArray(key) ? key : [key];
+        return Object.fromEntries(keys.filter((item) => item in sessionStore).map((item) => [item, sessionStore[item]]));
+      },
+      async set(value) {
+        sessionWrites.push(Object.keys(value));
+        if (pauseSessionWrite) {
+          const pause = pauseSessionWrite;
+          pauseSessionWrite = null;
+          await pause();
+        }
+        Object.assign(sessionStore, value);
+      },
       async remove(key) { for (const item of (Array.isArray(key) ? key : [key])) delete sessionStore[item]; }
     }
   },
@@ -36,6 +53,7 @@ const chromeStub = {
     async sendMessage(tabId, message, options) {
       tabMessages.push({ tabId, message, options });
       if (message.type === 'localVault:topFramePicker') return { ok: topFramePickerFits };
+      if (message.type === 'localVault:fillIntoFrame') return { ok: true, filled: 'username' };
       return { ok: true };
     }
   },
@@ -52,7 +70,7 @@ let persistedVault = { version: 1, credentials: [
 ] };
 let generatedCredentialId = 0;
 const context = {
-  chrome: chromeStub, console, URL, Date, Promise, Array, String, Boolean, Number, crypto: require('node:crypto'),
+  chrome: chromeStub, console, URL, Date: TestDate, Promise, Array, String, Boolean, Number, crypto: require('node:crypto'),
   VaultCore: {
     async unlockVault(password) {
       if (password !== 'correct-master-password') throw new Error('Unable to unlock');
@@ -102,7 +120,23 @@ function send(message, sender) {
   response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
   assert.equal(response.ok, true, 'inline unlock activates the normal credential-matching flow');
   assert.equal(response.credentials[0].username, 'inline-user');
-  await send({ type: 'localVault:lockSession' }, extensionSender);
+  const writesBeforeTouch = sessionWrites.length;
+  assert.equal((await send({ type: 'localVault:touchSession' }, extensionSender)).ok, true);
+  assert.equal(sessionWrites.length, writesBeforeTouch, 'rapid activity does not write to storage');
+  timeOffset = 11_000;
+  let beginWrite;
+  let resumeWrite;
+  const writing = new Promise((resolve) => { beginWrite = resolve; });
+  pauseSessionWrite = () => new Promise((resolve) => { resumeWrite = resolve; beginWrite(); });
+  const touching = send({ type: 'localVault:touchSession' }, extensionSender);
+  await writing;
+  const locking = send({ type: 'localVault:lockSession' }, extensionSender);
+  resumeWrite();
+  assert.equal((await touching).ok, true);
+  assert.equal((await locking).ok, true);
+  assert.deepEqual(Array.from(sessionWrites.at(-1)), ['localVaultSessionActivityAt'], 'activity never rewrites credentials');
+  assert.equal((await send({ type: 'localVault:getSessionStatus' }, extensionSender)).unlocked, false, 'Lock wins over an in-flight touch');
+  timeOffset = 0;
   assert.equal((await send({ type: 'localVault:setSession', credentials: data }, extensionSender)).ok, true);
 
   response = await send({ type: 'localVault:getMatches', site: 'example.com' }, pageSender);
@@ -130,6 +164,7 @@ function send(message, sender) {
   assert.equal('password' in response.credentials[0], false);
   response = await send({ type: 'localVault:fillRoutedCredential', requestId: frameRequestId, credentialId: '1' }, topSender);
   assert.equal(response.ok, true, 'a selected credential is relayed to the original requesting frame');
+  assert.equal(response.filled, 'username', 'the top frame knows whether to show the next-step message');
   assert.equal(tabMessages.at(-1).options.frameId, 7, 'credential filling targets only the frame that asked for it');
   assert.equal(tabMessages.at(-1).message.credential.password, 'secret');
   response = await send({ type: 'localVault:getRoutedMatches', requestId: frameRequestId }, { ...topSender, tab: { id: 43 } });

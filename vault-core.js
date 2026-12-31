@@ -7,6 +7,9 @@
   const KDF_ITERATIONS = 310000;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
+  // Every write uses a fresh IV, so it also identifies the snapshot a view opened.
+  const vaultRevisions = new WeakMap();
+  const withVaultWrite = (write) => navigator.locks.request('local-vault-envelope', write);
 
   function toBase64(bytes) {
     let binary = '';
@@ -63,9 +66,9 @@
     );
   }
 
-  async function encryptPayload(password, payload, saltBase64 = toBase64(randomBytes(16))) {
+  async function encryptPayload(password, payload, saltBase64 = toBase64(randomBytes(16)), verifiedKey = null) {
     const iv = randomBytes(12);
-    const key = await deriveKey(password, saltBase64);
+    const key = verifiedKey || await deriveKey(password, saltBase64);
     const plaintext = encoder.encode(JSON.stringify(payload));
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext);
     return {
@@ -80,7 +83,7 @@
     };
   }
 
-  async function decryptEnvelope(password, envelope) {
+  async function openEnvelope(password, envelope) {
     if (!envelope || envelope.formatVersion !== FORMAT_VERSION || !envelope.salt || !envelope.iv || !envelope.ciphertext) {
       throw new Error('The vault file is not a supported format.');
     }
@@ -95,10 +98,14 @@
       if (!payload || payload.version !== FORMAT_VERSION || !Array.isArray(payload.credentials)) {
         throw new Error('Invalid vault payload.');
       }
-      return payload;
+      return { payload, key };
     } catch {
       throw new Error('Unable to unlock the vault. Check your master password or verify that the vault data is intact.');
     }
+  }
+
+  async function decryptEnvelope(password, envelope) {
+    return (await openEnvelope(password, envelope)).payload;
   }
 
   async function getEnvelope() {
@@ -125,6 +132,10 @@
   }
 
   async function createVault(password) {
+    return withVaultWrite(() => createVaultLocked(password));
+  }
+
+  async function createVaultLocked(password) {
     const existing = await getEnvelope();
     if (existing) throw new Error('A vault already exists. Unlock it instead of creating another one.');
     validateMasterPassword(password);
@@ -154,7 +165,9 @@
     }
 
     const payload = { version: FORMAT_VERSION, credentials, createdAt: new Date().toISOString() };
-    await setEnvelope(await encryptPayload(password, payload));
+    const envelope = await encryptPayload(password, payload);
+    await setEnvelope(envelope);
+    vaultRevisions.set(payload, envelope.iv);
     // Remove plaintext entries only after the encrypted copy has been committed.
     if (migratedKeys.length) await chrome.storage.local.remove(migratedKeys);
     return payload;
@@ -163,26 +176,45 @@
   async function unlockVault(password) {
     const envelope = await getEnvelope();
     if (!envelope) throw new Error('No vault exists yet. Open Manage Vault to create one.');
-    return decryptEnvelope(password, envelope);
+    const payload = await decryptEnvelope(password, envelope);
+    vaultRevisions.set(payload, envelope.iv);
+    return payload;
   }
 
-  async function saveVault(password, payload) {
+  async function getCurrentEnvelope(revision) {
     const envelope = await getEnvelope();
-    if (!envelope) throw new Error('The vault no longer exists. Reopen Local Vault and try again.');
-    // Verify this view still has the current master password before replacing
-    // the envelope. This prevents an older popup from corrupting a vault after
-    // the master password is changed in another open extension page.
-    await decryptEnvelope(password, envelope);
-    // Keep the current salt and always use a fresh AES-GCM IV.
-    await setEnvelope(await encryptPayload(password, payload, envelope.salt));
+    if (!envelope || !revision || revision !== envelope.iv) {
+      const error = new Error('The vault changed. Reload or reopen Local Vault, unlock it again, and retry.');
+      error.code = 'vault-changed';
+      throw error;
+    }
+    return envelope;
+  }
+
+  async function saveVault(password, payload, credentials = payload.credentials) {
+    const revision = vaultRevisions.get(payload);
+    return withVaultWrite(async () => {
+      const envelope = await getCurrentEnvelope(revision);
+      const { key } = await openEnvelope(password, envelope);
+      // Preserve the upgrade path for older KDF settings without deriving the same key twice.
+      const reusableKey = (envelope.iterations || KDF_ITERATIONS) === KDF_ITERATIONS ? key : null;
+      const next = await encryptPayload(password, { ...payload, credentials }, envelope.salt, reusableKey);
+      await setEnvelope(next);
+      payload.credentials = credentials;
+      vaultRevisions.set(payload, next.iv);
+    });
   }
 
   async function changeMasterPassword(oldPassword, newPassword, payload) {
-    const envelope = await getEnvelope();
-    if (!envelope) throw new Error('No vault exists.');
-    await decryptEnvelope(oldPassword, envelope); // Verify the old password first.
-    validateMasterPassword(newPassword);
-    await setEnvelope(await encryptPayload(newPassword, payload)); // Fresh salt and IV.
+    const revision = vaultRevisions.get(payload);
+    return withVaultWrite(async () => {
+      const envelope = await getCurrentEnvelope(revision);
+      await decryptEnvelope(oldPassword, envelope);
+      validateMasterPassword(newPassword);
+      const next = await encryptPayload(newPassword, payload);
+      await setEnvelope(next);
+      vaultRevisions.set(payload, next.iv);
+    });
   }
 
   function validateMasterPassword(password) {

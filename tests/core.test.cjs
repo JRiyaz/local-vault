@@ -4,9 +4,7 @@ const vm = require('node:vm');
 const { webcrypto } = require('node:crypto');
 
 const store = { 'old-intranet.local:8000': { username: 'legacy-user', password: 'legacy-secret' } };
-global.crypto = webcrypto;
-global.window = {};
-global.chrome = {
+const chrome = {
   storage: {
     local: {
       async get(key) {
@@ -20,9 +18,31 @@ global.chrome = {
     }
   }
 };
-
-vm.runInThisContext(fs.readFileSync(require.resolve('../vault-core.js'), 'utf8'));
-const Vault = window.VaultCore;
+let vaultWrites = Promise.resolve();
+const navigator = globalThis.navigator?.locks ? globalThis.navigator : {
+  locks: { request(_name, work) {
+    const result = vaultWrites.then(work);
+    vaultWrites = result.then(() => undefined, () => undefined);
+    return result;
+  } }
+};
+let derivations = 0;
+const crypto = {
+  getRandomValues: webcrypto.getRandomValues.bind(webcrypto),
+  subtle: {
+    importKey: webcrypto.subtle.importKey.bind(webcrypto.subtle),
+    encrypt: webcrypto.subtle.encrypt.bind(webcrypto.subtle),
+    decrypt: webcrypto.subtle.decrypt.bind(webcrypto.subtle),
+    deriveKey(...args) { derivations++; return webcrypto.subtle.deriveKey(...args); }
+  }
+};
+const source = fs.readFileSync(require.resolve('../vault-core.js'), 'utf8');
+function openVaultContext() {
+  const context = { chrome, navigator, crypto, URL, TextEncoder, TextDecoder, btoa, atob };
+  vm.runInNewContext(source, context);
+  return context.VaultCore;
+}
+const Vault = openVaultContext();
 
 (async () => {
   await assert.rejects(() => Vault.createVault('abc'), /at least 4 characters/);
@@ -52,7 +72,11 @@ const Vault = window.VaultCore;
   payload.credentials.push(credential);
   await assert.rejects(() => Vault.saveVault('wrong-password', payload), /Unable to unlock/);
   assert.equal((await Vault.unlockVault('a-long-test-master-password')).credentials.length, 1, 'wrong password must not overwrite the valid vault');
+  const derivationsBeforeSave = derivations;
   await Vault.saveVault('a-long-test-master-password', payload);
+  assert.equal(derivations - derivationsBeforeSave, 1, 'saving verifies and reuses the current key');
+  await assert.rejects(Vault.saveVault('a-long-test-master-password', migrated), { code: 'vault-changed' });
+  await assert.rejects(Vault.changeMasterPassword('a-long-test-master-password', 'unused-password', migrated), { code: 'vault-changed' });
   const reread = await Vault.unlockVault('a-long-test-master-password');
   assert.equal(reread.credentials.length, 2);
   assert.equal(reread.credentials.find((item) => item.id === credential.id).password, credential.password);
@@ -95,6 +119,21 @@ const Vault = window.VaultCore;
   await Vault.changeMasterPassword('a-long-test-master-password', 'a1!b', reread);
   await assert.rejects(() => Vault.unlockVault('a-long-test-master-password'), /Unable to unlock/);
   assert.equal((await Vault.unlockVault('a1!b')).credentials.length, 3, 'four-character mixed master passwords are accepted');
+
+  const otherVault = openVaultContext();
+  const first = await Vault.unlockVault('a1!b');
+  const second = await otherVault.unlockVault('a1!b');
+  const firstEdit = Vault.makeCredential({ site: 'first.example', password: 'example' });
+  const secondEdit = otherVault.makeCredential({ site: 'second.example', password: 'example' });
+  const writes = await Promise.allSettled([
+    Vault.saveVault('a1!b', first, [...first.credentials, firstEdit]),
+    otherVault.saveVault('a1!b', second, [...second.credentials, secondEdit])
+  ]);
+  assert.equal(writes[0].status, 'fulfilled');
+  assert.equal(writes[1].reason?.code, 'vault-changed');
+  assert.equal(second.credentials.length, 3, 'a rejected save leaves the open snapshot unchanged');
+  assert.equal((await otherVault.unlockVault('a1!b')).credentials.at(-1).site, 'first.example');
+
   assert.equal(Vault.generatePassword(24).length, 24);
   assert.equal(Vault.normalizeSite('https://EXAMPLE.com:8443/path'), 'example.com:8443');
   console.log('All Local Vault core tests passed.');

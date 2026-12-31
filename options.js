@@ -7,6 +7,7 @@
   let pendingCaptureId = null;
   let openingPendingCapture = false;
   let lockTimer = null;
+  let lastSessionTouch = 0;
 
   const hide = (id, value = true) => $(id).classList.toggle('hidden', value);
   const setMessage = (id, text, success = false) => {
@@ -123,6 +124,17 @@
     clearTimeout(lockTimer);
     if (!sessionPassword) return;
     lockTimer = setTimeout(() => lockApp(false), 60 * 60 * 1000);
+  }
+
+  function recordActivity() {
+    if (!sessionPassword) return;
+    resetLockTimer();
+    const now = Date.now();
+    if (now - lastSessionTouch < 10_000) return;
+    lastSessionTouch = now;
+    chrome.runtime.sendMessage({ type: 'localVault:touchSession' }).catch((error) => {
+      console.warn('Local Vault could not record session activity:', error);
+    });
   }
 
   function showToast(text, kind = 'normal') {
@@ -284,13 +296,10 @@
         authType: oldEntry?.authType || 'form',
         autoBasicAuth: $('fieldAutoBasicAuth').checked,
       });
-      if (oldEntry) {
-        const index = vault.credentials.findIndex((item) => item.id === oldEntry.id);
-        vault.credentials[index] = updated;
-      } else {
-        vault.credentials.unshift(updated);
-      }
-      await VaultCore.saveVault(sessionPassword, vault);
+      const credentials = oldEntry
+        ? vault.credentials.map((item) => item.id === oldEntry.id ? updated : item)
+        : [updated, ...vault.credentials];
+      await VaultCore.saveVault(sessionPassword, vault, credentials);
       await publishSessionVault();
       if (pendingCaptureId) await clearPendingCapture(pendingCaptureId);
       pendingCaptureId = null;
@@ -340,8 +349,7 @@
     const credential = vault.credentials.find((item) => item.id === id);
     if (!credential || !window.confirm(`Delete “${credential.title || credential.site}”${credential.username ? ` (${credential.username})` : ''}? This cannot be undone.`)) return;
     try {
-      vault.credentials = vault.credentials.filter((item) => item.id !== id);
-      await VaultCore.saveVault(sessionPassword, vault);
+      await VaultCore.saveVault(sessionPassword, vault, vault.credentials.filter((item) => item.id !== id));
       await publishSessionVault();
       renderCredentials();
       showToast('Login deleted.', 'success');
@@ -391,8 +399,7 @@
       }
       const note = `Import ${parsed.credentials.length} login(s)?\n\nThey will be added as separate entries. Existing logins will not be overwritten.\nInvalid rows: ${parsed.errors.length}.`;
       if (!window.confirm(note)) return;
-      vault.credentials.unshift(...parsed.credentials);
-      await VaultCore.saveVault(sessionPassword, vault);
+      await VaultCore.saveVault(sessionPassword, vault, [...parsed.credentials, ...vault.credentials]);
       await publishSessionVault();
       renderCredentials();
       const summary = `Imported ${parsed.credentials.length} login(s).` + (parsed.errors.length ? ` Skipped ${parsed.errors.length} invalid row(s).` : '');
@@ -509,9 +516,8 @@
       if (!Array.isArray(filePayload.credentials)) throw new Error('The encrypted file does not contain a valid credentials list.');
       const current = await VaultCore.unlockVault(sessionPassword);
       const merge = VaultCore.mergeCredentials(current.credentials, filePayload.credentials);
-      const payload = { ...current, credentials: merge.credentials };
-      await VaultCore.saveVault(sessionPassword, payload);
-      vault = payload;
+      await VaultCore.saveVault(sessionPassword, current, merge.credentials);
+      vault = current;
       await publishSessionVault();
       renderCredentials();
 
@@ -523,9 +529,9 @@
       await chrome.storage.local.set({ localVaultFileSyncEnabled: true, localVaultFileSyncReady: true });
 
       if (merge.incomingCount === 0) {
-        fileSyncMessage(`Reload completed, but ${LocalVaultFileSync.FILE_NAME} contains 0 credentials. The browser vault was preserved (${payload.credentials.length} credentials).`, true);
+        fileSyncMessage(`Reload completed, but ${LocalVaultFileSync.FILE_NAME} contains 0 credentials. The browser vault was preserved (${current.credentials.length} credentials).`, true);
       } else {
-        fileSyncMessage(`Reload complete. File entries: ${merge.incomingCount}. Added: ${merge.added}. Kept existing browser entries for conflicts: ${merge.conflicts}. Browser vault total: ${payload.credentials.length}.`, true);
+        fileSyncMessage(`Reload complete. File entries: ${merge.incomingCount}. Added: ${merge.added}. Kept existing browser entries for conflicts: ${merge.conflicts}. Browser vault total: ${current.credentials.length}.`, true);
       }
     } catch (error) {
       fileSyncMessage(error.message || 'Could not reload passwords from the file.');
@@ -577,17 +583,10 @@
   $('masterForm').addEventListener('submit', changeMasterPassword);
 
   ['pointerdown', 'keydown', 'input', 'click'].forEach((eventName) => {
-    document.addEventListener(eventName, () => {
-      if (!sessionPassword) return;
-      resetLockTimer();
-      chrome.runtime.sendMessage({ type: 'localVault:touchSession' }).catch(() => {});
-    }, { passive: true });
+    document.addEventListener(eventName, recordActivity, { passive: true });
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && sessionPassword) {
-      resetLockTimer();
-      chrome.runtime.sendMessage({ type: 'localVault:touchSession' }).catch(() => {});
-    }
+    if (document.visibilityState === 'visible') recordActivity();
   });
   window.addEventListener('pagehide', () => { clearTimeout(lockTimer); });
 
