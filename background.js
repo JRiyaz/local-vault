@@ -147,8 +147,8 @@ async function getAuthorizedFrameRoute(requestId, sender, expectedFrameId = 0) {
 async function sendToMainFrame(tabId, message) {
   if (!chrome.tabs?.sendMessage) return false;
   try {
-    await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
-    return true;
+    const response = await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    return response?.ok !== false;
   } catch {
     return false;
   }

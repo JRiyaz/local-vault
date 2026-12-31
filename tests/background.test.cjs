@@ -8,6 +8,7 @@ let alarmHandler;
 const listeners = [];
 let authListener;
 const tabMessages = [];
+let topFramePickerFits = true;
 const chromeStub = {
   runtime: {
     id: 'test-extension-id',
@@ -34,7 +35,7 @@ const chromeStub = {
     },
     async sendMessage(tabId, message, options) {
       tabMessages.push({ tabId, message, options });
-      if (message.type === 'localVault:fillIntoFrame') return { ok: true };
+      if (message.type === 'localVault:topFramePicker') return { ok: topFramePickerFits };
       return { ok: true };
     }
   },
@@ -133,6 +134,15 @@ function send(message, sender) {
   assert.equal(tabMessages.at(-1).message.credential.password, 'secret');
   response = await send({ type: 'localVault:getRoutedMatches', requestId: frameRequestId }, { ...topSender, tab: { id: 43 } });
   assert.equal(response.ok, false, 'a different tab cannot reuse a frame route token');
+  topFramePickerFits = false;
+  const fallbackRequestId = 'a1b2c3d4-1111-4222-8333-1234567890ac';
+  response = await send({
+    type: 'localVault:requestTopFramePicker', requestId: fallbackRequestId, site: 'example.com', fieldType: 'password'
+  }, childSender);
+  assert.equal(response.ok, false, 'an embedded frame can fall back to its own picker when the top frame cannot place it');
+  response = await send({ type: 'localVault:getRoutedMatches', requestId: fallbackRequestId }, topSender);
+  assert.equal(response.reason, 'route-expired', 'the rejected top-frame picker leaves no usable route');
+  topFramePickerFits = true;
   response = await send({
     type: 'localVault:requestTopFramePicker', requestId: 'invalid', site: 'evil.example'
   }, childSender);

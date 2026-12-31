@@ -11,14 +11,15 @@ Local Vault is an offline-first Chromium browser extension for password storage 
 5. If upgrading an earlier unpacked version, load/reload the new folder and accept the updated permissions. Keep the extension in the same browser profile to retain its encrypted vault.
 6. Open Local Vault once, create/unlock the vault, and add/import your logins.
 
-Version 2.5.0 replaces the previous Popover API approach after it failed to display reliably over the reported login dialog. The picker is now mounted inside the closest visible HTML dialog/modal containing the focused login field and positioned relative to that container. When a form is in an embedded frame and the top document renders the picker, Local Vault searches the top document for its visible dialog and mounts inside it; when no dialog is found, it uses a viewport-level overlay. This matches the field-adjacent, page-injected approach used by established password managers more closely than a centered extension popup.
+Version 2.5.0 replaces the previous Popover API approach after it failed to display reliably over the reported login dialog. The picker is mounted inside the closest detected HTML dialog/modal containing its anchor, or at the viewport level when there is no dialog.
 
 The picker UI, including the inline master-password unlock form, is kept in a closed shadow root. The extension background verifies the master password and remains responsible for credential lookup and per-entry password release. For embedded frames, the top-level document receives account labels only; after a deliberate selection, the background relays the selected credential directly to the originating frame. HTTP Basic Auth support adds the `webRequest` and `webRequestAuthProvider` permissions plus HTTP/HTTPS host access. Review these permissions before enabling the extension.
 
 ## Hide the toolbar icon and use autofill
 
 - The in-page picker works from the content script. You can hide or unpin the toolbar icon; the popup does not have to remain open.
-- Focus a detected login field. The picker lists credentials for the exact hostname and port of the frame containing that field, and is rendered in the main page even when the field is inside an embedded login iframe.
+- Focus a detected login field. The picker lists credentials for the exact hostname and port of the frame containing that field.
+- The picker opens below the field when there is room, or beside or above it when space is tight. It leaves keyboard focus in the page field. For embedded logins, it opens next to the frame when there is room, or next to the field inside the frame otherwise.
 - Select a saved entry to fill available fields. The extension does not submit a website form.
 - For multi-step sign-in, select the saved entry on the username step and select it again on the password step.
 - The picker ignores search boxes. Password fields and explicitly marked username fields are detected directly; generic email, phone, and account fields need sign-in context, such as a password field in the same form or a sign-in button. Sites with unusual custom widgets may need manual use through the manager.

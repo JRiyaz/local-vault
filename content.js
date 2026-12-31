@@ -17,6 +17,7 @@
   let lastObservedUsername = '';
   let activeFrameRouteId = null;
   let activeTopPickerRequestId = null;
+  let routedPickerAnchor = null;
   let uiMountRoot = null;
   let uiMountMode = 'viewport';
   let modifiedPositionRoot = null;
@@ -236,6 +237,7 @@
 
   function clearPanel() {
     activeTopPickerRequestId = null;
+    routedPickerAnchor = null;
     if (panel) {
       panel.replaceChildren();
       panel.style.display = 'none';
@@ -247,52 +249,75 @@
     uiMountMode = 'viewport';
   }
 
-  function placePanel(field, _unusedPromote = true) {
-    if (field && (!field.isConnected || !isVisible(field))) return;
-    ensureUi(field || activeField, !field);
+  function placePanel(field) {
+    const anchor = field || routedPickerAnchor;
+    if (anchor && (!anchor.isConnected || !isVisible(anchor))) {
+      if (panel) panel.style.display = 'none';
+      return false;
+    }
+    ensureUi(anchor || activeField, !anchor);
     panel.style.display = 'block';
 
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
+    const gap = 8;
     const container = uiMountMode === 'container' ? uiMountRoot : null;
-    const containerRect = container?.getBoundingClientRect();
-    const containerWidth = container ? Math.max(200, container.clientWidth || containerRect.width) : viewportWidth;
-    const containerHeight = container ? Math.max(160, container.clientHeight || containerRect.height) : viewportHeight;
-    const width = Math.min(340, Math.max(200, containerWidth - 16), viewportWidth - 24);
-    panel.style.width = `${width}px`;
-    panel.style.maxHeight = `${Math.max(150, Math.min(460, containerHeight - 20, viewportHeight - 24))}px`;
-
-    let left = (containerWidth - width) / 2;
-    let top = (containerHeight - 120) / 2;
-    if (field) {
-      const rect = field.getBoundingClientRect();
-      if (container) {
-        left = rect.left - containerRect.left + container.scrollLeft - container.clientLeft;
-        top = rect.bottom - containerRect.top + container.scrollTop - container.clientTop + 8;
-      } else {
-        left = rect.left;
-        top = rect.bottom + 8;
+    const bounds = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      const style = getComputedStyle(container);
+      if (!anchor || style.overflowX !== 'visible') {
+        bounds.left = Math.max(bounds.left, rect.left + container.clientLeft);
+        bounds.right = Math.min(bounds.right, rect.left + container.clientLeft + container.clientWidth);
+      }
+      if (!anchor || style.overflowY !== 'visible') {
+        bounds.top = Math.max(bounds.top, rect.top + container.clientTop);
+        bounds.bottom = Math.min(bounds.bottom, rect.top + container.clientTop + container.clientHeight);
       }
     }
-
-    // Set provisional coordinates before measuring the rendered menu.
-    panel.style.left = `${Math.max(8, Math.min(left, containerWidth - width - 8))}px`;
-    panel.style.top = `${Math.max(8, top)}px`;
-    panel.style.right = 'auto';
-    panel.style.bottom = 'auto';
-
-    const height = panel.getBoundingClientRect().height;
-    if (field) {
-      const rect = field.getBoundingClientRect();
-      const fieldTop = container ? rect.top - containerRect.top + container.scrollTop - container.clientTop : rect.top;
-      const fieldBottom = container ? rect.bottom - containerRect.top + container.scrollTop - container.clientTop : rect.bottom;
-      const below = fieldBottom + 8;
-      const above = fieldTop - height - 8;
-      top = below + height <= containerHeight - 8 ? below : Math.max(8, above);
-    } else {
-      top = Math.max(8, (containerHeight - height) / 2);
+    const width = Math.min(340, bounds.right - bounds.left - 2 * gap);
+    const maxHeight = Math.min(460, bounds.bottom - bounds.top - 2 * gap);
+    const rect = anchor?.getBoundingClientRect();
+    if (width <= 0 || maxHeight <= 0 || (rect &&
+        (rect.right <= bounds.left || rect.left >= bounds.right || rect.bottom <= bounds.top || rect.top >= bounds.bottom))) {
+      panel.style.display = 'none';
+      return false;
     }
-    panel.style.top = `${Math.max(8, Math.min(top, containerHeight - height - 8))}px`;
+    panel.style.width = `${width}px`;
+    panel.style.maxHeight = `${maxHeight}px`;
+    const height = panel.getBoundingClientRect().height;
+    let left = (bounds.left + bounds.right - width) / 2;
+    let top = (bounds.top + bounds.bottom - height) / 2;
+    let bottom = null;
+    if (rect) {
+      const alignedLeft = Math.max(bounds.left + gap, Math.min(rect.left, bounds.right - gap - width));
+      const alignedTop = Math.max(bounds.top + gap, Math.min(rect.top, bounds.bottom - gap - height));
+      const below = bounds.bottom - rect.bottom - 2 * gap;
+      const above = rect.top - bounds.top - 2 * gap;
+      if (below >= height) {
+        [left, top] = [alignedLeft, rect.bottom + gap];
+      } else if (bounds.right - rect.right - 2 * gap >= width) {
+        [left, top] = [rect.right + gap, alignedTop];
+      } else if (rect.left - bounds.left - 2 * gap >= width) {
+        [left, top] = [rect.left - gap - width, alignedTop];
+      } else {
+        const space = Math.max(below, above);
+        if (space < Math.min(64, height)) {
+          panel.style.display = 'none';
+          return false;
+        }
+        left = alignedLeft;
+        if (above > below) bottom = rect.top - gap;
+        else top = rect.bottom + gap;
+      }
+      const heightLimit = bottom === null ? bounds.bottom - gap - top : bottom - bounds.top - gap;
+      panel.style.maxHeight = `${Math.min(maxHeight, heightLimit)}px`;
+    }
+
+    // The host's viewport origin accounts for the modal's borders and scroll offset.
+    const origin = host.getBoundingClientRect();
+    panel.style.left = `${left - origin.left}px`;
+    panel.style.top = bottom === null ? `${top - origin.top}px` : 'auto';
+    panel.style.bottom = bottom === null ? 'auto' : `${origin.top - bottom}px`;
+    return true;
   }
 
   function makeElement(tag, className, text) {
@@ -512,8 +537,7 @@
     }
     if (candidate && field) addSaveButton(field, candidate);
     panel.append(makeElement('div', 'lv-foot', 'Your master password is sent only to Local Vault’s extension background and is not returned to this website.'));
-    placePanel(field);
-    passwordInput.focus({ preventScroll: true });
+    if (placePanel(field) && commitCaptureId) passwordInput.focus({ preventScroll: true });
   }
 
   function askToUnlock(field, candidate) {
@@ -577,6 +601,8 @@
 
   async function inspectField(field) {
     if (!isPotentialLoginField(field)) return;
+    activeTopPickerRequestId = null;
+    routedPickerAnchor = null;
     activeField = field;
     ensureUi(field);
     const thisRequest = ++requestSequence;
@@ -696,15 +722,9 @@
   }
 
   async function showTopFramePicker(message) {
-    if (!IS_TOP_FRAME || !message?.requestId || !message.site) return;
     const requestId = String(message.requestId);
+    if (activeTopPickerRequestId !== requestId) return;
     const site = String(message.site).toLowerCase();
-    activeTopPickerRequestId = requestId;
-    activeField = null;
-    ensureUi(null, true);
-    panel.replaceChildren(makeHeader(site), makeElement('div', 'lv-note', 'Checking Local Vault…'));
-    placePanel(null);
-
     let response;
     try {
       response = await chrome.runtime.sendMessage({ type: 'localVault:getRoutedMatches', requestId });
@@ -995,6 +1015,7 @@
     if (!IS_TOP_FRAME || !message?.requestId || !message.capture?.id || !message.capture?.site) return;
     const requestId = String(message.requestId);
     activeTopPickerRequestId = requestId;
+    routedPickerAnchor = null;
     activeField = null;
     renderCapturePrompt(message.capture, null, requestId);
   }
@@ -1059,10 +1080,28 @@
     if (host?.isConnected && !host.contains(event.target)) clearPanel();
   }, true);
 
-  window.addEventListener('resize', () => { if (activeField) placePanel(activeField, false); }, { passive: true });
-  window.addEventListener('scroll', () => { if (activeField) placePanel(activeField, false); }, { passive: true, capture: true });
+  function repositionPicker() {
+    if (host?.isConnected && (activeField || routedPickerAnchor)) placePanel(activeField);
+  }
+  window.addEventListener('resize', repositionPicker, { passive: true });
+  window.addEventListener('scroll', repositionPicker, { passive: true, capture: true });
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type === 'localVault:topFramePicker' && IS_TOP_FRAME) {
+      const frame = document.activeElement;
+      if (!message.requestId || !message.site || !['IFRAME', 'FRAME'].includes(frame?.tagName)) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      activeTopPickerRequestId = String(message.requestId);
+      activeField = null;
+      routedPickerAnchor = frame;
+      ensureUi(frame);
+      panel.replaceChildren(makeHeader(message.site), makeElement('div', 'lv-note', 'Checking Local Vault…'));
+      if (!placePanel(null)) {
+        clearPanel();
+        sendResponse({ ok: false });
+        return false;
+      }
       showTopFramePicker(message).catch(() => clearPanel());
       sendResponse({ ok: true });
       return false;

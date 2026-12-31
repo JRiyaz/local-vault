@@ -12,8 +12,6 @@ assert.match(source, /function findVisibleModalRoot\(\)/);
 assert.match(source, /const modalRoot = findModalRootForField\(field\) \|\| \(preferModal \|\| !field \? findVisibleModalRoot\(\) : null\)/);
 assert.match(source, /const nextMode = modalRoot \? 'container' : 'viewport'/);
 assert.match(source, /nextRoot\.append\(host\)/);
-assert.match(source, /ensureUi\(field \|\| activeField, !field\)/);
-assert.match(source, /const fieldBottom = container \? rect\.bottom - containerRect\.top/);
 assert.match(source, /host\.style\.setProperty\('z-index', '2147483647', 'important'\)/);
 assert.match(source, /host\.style\.setProperty\('pointer-events', 'auto', 'important'\)/);
 assert.match(source, /if \(host\?\.isConnected\) host\.remove\(\);\s*restoreModifiedRootPosition\(\);\s*uiMountRoot = null;/);
@@ -22,8 +20,8 @@ assert.match(source, /if \(host\?\.isConnected\) host\.remove\(\);\s*restoreModi
 assert.doesNotMatch(source, /showPopover\(|hidePopover\(|popover-open|setAttribute\('popover'/);
 
 // Keep scroll/resize re-positioning while avoiding forced re-mounts.
-assert.match(source, /window\.addEventListener\('resize', \(\) => \{ if \(activeField\) placePanel\(activeField, false\); \}/);
-assert.match(source, /window\.addEventListener\('scroll', \(\) => \{ if \(activeField\) placePanel\(activeField, false\); \}/);
+assert.match(source, /window\.addEventListener\('resize', repositionPicker/);
+assert.match(source, /window\.addEventListener\('scroll', repositionPicker/);
 
 // The page must allow users to unlock inline rather than redirecting them to an extension page.
 assert.match(source, /function renderInlineUnlock\(/);
